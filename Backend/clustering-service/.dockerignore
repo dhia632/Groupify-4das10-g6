@@ -1,0 +1,28 @@
+# Environnements & fichiers locaux
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets & configurations locales (NE JAMAIS copier dans l'image)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# IDE, Git, tests, docs, exports DB
+.git/
+.gitignore
+.idea/
+.vscode/
+tests/
+docs/
+*.log
+*.sql
+*.dump
+*.md
+Dockerfile
+.dockerignore
