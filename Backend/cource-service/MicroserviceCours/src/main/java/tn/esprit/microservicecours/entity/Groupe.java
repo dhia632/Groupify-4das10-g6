@@ -3,6 +3,8 @@ package tn.esprit.microservicecours.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 
 @Entity
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor
