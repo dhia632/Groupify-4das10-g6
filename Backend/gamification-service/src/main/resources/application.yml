@@ -75,7 +75,7 @@ spring:
         config:
           default:
             connect-timeout: 2000
-            read-timeout: 2000
+            read-timeout: 5000             # le premier appel d'un service qui démarre peut être lent
             logger-level: basic            # affiche chaque appel Feign dans la console
 
 eureka:
@@ -101,7 +101,7 @@ resilience4j:
   timelimiter:
     configs:
       default:
-        timeout-duration: 3s
+        timeout-duration: 6s               # un peu plus que le read-timeout de Feign
 
 # Contenu affiché par /actuator/info
 info:

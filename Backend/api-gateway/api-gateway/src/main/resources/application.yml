@@ -174,6 +174,8 @@ resilience4j:
     instances:
       clusteringCB:
         timeout-duration: 60s     # le calcul des groupes peut être long
+      gamificationCB:
+        timeout-duration: 15s     # l'import d'un groupe fait deux appels OpenFeign
       profilingCB:
         timeout-duration: 30s     # import CSV
 
