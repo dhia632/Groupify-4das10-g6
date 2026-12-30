@@ -13,6 +13,8 @@ public record GamificationProperties(Rabbit rabbit, Rules rules) {
                          String deadLetterQueue,
                          String groupsExchange,
                          String groupsQueue,
+                         String profilesExchange,
+                         String profilesQueue,
                          @DefaultValue("true") boolean publishEnabled) {
     }
 

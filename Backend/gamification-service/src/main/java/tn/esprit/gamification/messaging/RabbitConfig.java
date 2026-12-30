@@ -91,6 +91,27 @@ public class RabbitConfig {
         return BindingBuilder.bind(groupesPubliesQueue).to(groupesPubliesExchange);
     }
 
+    // ------------------------------------------------ Profiling Service (exchange fanout "profils.crees")
+
+    @Bean
+    public FanoutExchange profilsCreesExchange() {
+        return new FanoutExchange(props.profilesExchange());
+    }
+
+    /** Queue propre à la gamification : ML Clustering a la sienne, donc chacun reçoit une copie du message. */
+    @Bean
+    public Queue profilsCreesQueue() {
+        return QueueBuilder.durable(props.profilesQueue())
+                .deadLetterExchange(props.deadLetterExchange())
+                .deadLetterRoutingKey(props.deadLetterQueue())
+                .build();
+    }
+
+    @Bean
+    public Binding profilsCreesBinding(FanoutExchange profilsCreesExchange, Queue profilsCreesQueue) {
+        return BindingBuilder.bind(profilsCreesQueue).to(profilsCreesExchange);
+    }
+
     /** JSON dans les deux sens ; le type cible est déduit de la signature du listener (pas du header __TypeId__). */
     @Bean
     public MessageConverter jsonMessageConverter(ObjectMapper objectMapper) {
