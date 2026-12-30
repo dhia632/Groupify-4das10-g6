@@ -149,9 +149,67 @@ services:
     restart: on-failure
     networks: [groupify-net]
 
+  # ------------------------------------------------------------ Profiling (Oussema)
+  profiling-service:
+    build: ./profiling-service
+    image: ${DOCKERHUB_USER:-groupify}/profiling-service:1.0
+    container_name: groupify-profiling
+    # Pas de "ports" : ce service ne vérifie pas le jeton lui-même, on y accède seulement par la Gateway
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: guest
+      SPRING_RABBITMQ_PASSWORD: guest
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    restart: on-failure
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Base de ML Clustering (Salma)
+  ml-db:
+    image: postgres:17-alpine
+    container_name: groupify-ml-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ml_clustering_db
+    volumes:
+      - ml-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ml_clustering_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ ML Clustering (Salma)
+  ml-clustering-engine:
+    build: ./clustering-service
+    image: ${DOCKERHUB_USER:-groupify}/ml-clustering-engine:1.0
+    container_name: groupify-ml-clustering
+    # Pas de "ports" : on y accède seulement par la Gateway, qui vérifie le jeton
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@ml-db:5432/ml_clustering_db
+      EUREKA_SERVER: http://discovery-server:8761/eureka
+      EUREKA_APP_NAME: ml-clustering-engine          # nom utilisé par la Gateway et par Profiling
+      EUREKA_INSTANCE_IP: ml-clustering-engine       # nom du conteneur dans le réseau Docker
+      GATEWAY_PUBLIC_URL: http://localhost:8080
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      RABBITMQ_PROFILE_QUEUE_NAME: profileQueue
+      RABBITMQ_PROFILE_CONSUMER_ENABLED: "true"
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      ml-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    restart: on-failure
+    networks: [groupify-net]
+
   # ------------------------------------------------------------ API Gateway
   api-gateway:
-    build: ./api-gateway/api-gateway
+    build: ./api-gateway-groupify/api-gateway
     image: ${DOCKERHUB_USER:-groupify}/api-gateway:1.0
     container_name: groupify-gateway
     ports:
@@ -170,7 +228,7 @@ services:
 
   # Pour ajouter un autre collègue : copier les deux blocs "course-db" et "course-group-service"
   # ci-dessus, puis changer les noms, le port et les variables.
-  # Ports : auth 8081, profiling 8082, analytics 8085, feedback 8087, notification 8088
+  # Ports : auth 8081, analytics 8085, feedback 8087, notification 8088
 
 networks:
   groupify-net:
@@ -179,4 +237,5 @@ networks:
 volumes:
   gamification-db-data:                # données conservées après "docker compose down"
   course-db-data:
+  ml-db-data:
   keycloak-data:

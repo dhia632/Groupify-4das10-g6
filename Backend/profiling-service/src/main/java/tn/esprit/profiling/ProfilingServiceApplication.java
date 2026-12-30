@@ -10,7 +10,7 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 
 @OpenAPIDefinition(
         info = @Info(title = "Profiling Service", version = "1.0", description = "Gestion des profils étudiants"),
-        servers = @Server(url = "http://localhost:8085", description = "API Gateway")
+        servers = @Server(url = "http://localhost:8080", description = "API Gateway")
 )
 @SpringBootApplication
 @EnableDiscoveryClient
