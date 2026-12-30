@@ -28,9 +28,9 @@ public class ProfileController {
         return service.findByStudentId(studentId);
     }
 
-    @GetMapping                                               // 200, paginé
-    public Page<ProfileResponse> list(Pageable pageable) {
-        return service.findAll(pageable);
+    @GetMapping                                               // 200, paginé, filtre optionnel ?classId=
+    public Page<ProfileResponse> list(@RequestParam(required = false) Long classId, Pageable pageable) {
+        return classId != null ? service.findByClassId(classId, pageable) : service.findAll(pageable);
     }
 
     @DeleteMapping("/{studentId}")
