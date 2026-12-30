@@ -1,9 +1,0 @@
-from app.models.entities import (
-    DemandeGroupement,
-    CritereGroupement,
-    ClusterProfil,
-    GroupeCree,
-    EtudiantGroupe,
-    QualiteGroupement,
-    HistoriqueModification,
-)
