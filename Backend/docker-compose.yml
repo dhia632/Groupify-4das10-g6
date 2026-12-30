@@ -1,0 +1,182 @@
+# =====================================================================
+# Groupify : tout lancer avec une seule commande
+#   docker compose up --build -d
+# Dans le réseau Docker, chaque conteneur appelle les autres par leur NOM
+# de service (mysql, keycloak...), jamais par localhost.
+# =====================================================================
+name: groupify
+
+services:
+
+  # ------------------------------------------------------------ Eureka
+  discovery-server:
+    build: ./discovery-server
+    image: ${DOCKERHUB_USER:-groupify}/discovery-server:1.0
+    container_name: groupify-eureka
+    ports:
+      - "8761:8761"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    healthcheck:                       # "healthy" quand le port répond
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8761"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 120s
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Base de gamification
+  gamification-db:
+    image: mysql:8.4
+    container_name: groupify-gamification-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: gamification_db
+    ports:
+      - "3307:3306"                    # 3307 sur le PC : 3306 est souvent pris par XAMPP
+    volumes:
+      - gamification-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ RabbitMQ
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: groupify-rabbitmq
+    hostname: rabbitmq
+    restart: on-failure
+    ports:
+      - "5672:5672"
+      - "15672:15672"                  # console : guest / guest
+    healthcheck:
+      # Simple test du port : lancer rabbitmq-diagnostics trop tôt peut empêcher RabbitMQ de démarrer
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Keycloak (realm importé au 1er démarrage)
+  keycloak:
+    build:
+      context: ./gamification-service
+      dockerfile: Dockerfile.keycloak
+    image: ${DOCKERHUB_USER:-groupify}/groupify-keycloak:1.0
+    container_name: groupify-keycloak
+    command: start-dev --import-realm --http-port=8180
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Même émetteur ("iss") dans tous les jetons, demandés depuis le PC ou depuis un conteneur
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports:
+      - "8180:8180"                    # console : admin / admin
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Gamification
+  gamification-service:
+    build: ./gamification-service
+    image: ${DOCKERHUB_USER:-groupify}/gamification-service:1.0
+    container_name: groupify-gamification
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${GAMIFICATION_PROFILE-dev}
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      EUREKA_URL: http://discovery-server:8761/eureka
+      MYSQL_HOST: gamification-db
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      RABBITMQ_HOST: rabbitmq
+      KEYCLOAK_URL: http://keycloak:8180            # adresse interne : clés publiques, jetons techniques
+      KEYCLOAK_PUBLIC_URL: http://localhost:8180    # émetteur écrit dans les jetons
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      gamification-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      keycloak: { condition: service_started }
+    restart: on-failure
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Base de Course / Group (Ons)
+  course-db:
+    image: mysql:8.4
+    container_name: groupify-course-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: coursegroup
+    volumes:
+      - course-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ Course / Group (Ons)
+  course-group-service:
+    build:
+      context: ./cource-service/MicroserviceCours
+      dockerfile: ../../docker/course-group-service.Dockerfile
+    image: ${DOCKERHUB_USER:-groupify}/course-group-service:1.0
+    container_name: groupify-course-group
+    ports:
+      - "8083:8083"
+    environment:                       # remplace les valeurs de son application.properties
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka
+      SPRING_DATASOURCE_URL: jdbc:mysql://course-db:3306/coursegroup?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://localhost:8180/realms/groupify
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8180/realms/groupify/protocol/openid-connect/certs
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      course-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      keycloak: { condition: service_started }
+    restart: on-failure
+    networks: [groupify-net]
+
+  # ------------------------------------------------------------ API Gateway
+  api-gateway:
+    build: ./api-gateway/api-gateway
+    image: ${DOCKERHUB_USER:-groupify}/api-gateway:1.0
+    container_name: groupify-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      EUREKA_URL: http://discovery-server:8761/eureka
+      KEYCLOAK_URL: http://keycloak:8180
+      KEYCLOAK_PUBLIC_URL: http://localhost:8180
+      CORS_ORIGINS: http://localhost:4200
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      keycloak: { condition: service_started }
+    restart: on-failure
+    networks: [groupify-net]
+
+  # Pour ajouter un autre collègue : copier les deux blocs "course-db" et "course-group-service"
+  # ci-dessus, puis changer les noms, le port et les variables.
+  # Ports : auth 8081, profiling 8082, analytics 8085, feedback 8087, notification 8088
+
+networks:
+  groupify-net:
+    driver: bridge
+
+volumes:
+  gamification-db-data:                # données conservées après "docker compose down"
+  course-db-data:
+  keycloak-data:
