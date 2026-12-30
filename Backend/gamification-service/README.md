@@ -273,7 +273,7 @@ classDiagram
 
 | Entité | Rôle |
 |---|---|
-| `PlayerProfile` | Profil de jeu d'un étudiant. `studentId` = identifiant Keycloak (`sub` du JWT) : **référence externe**, pas de clé étrangère vers un autre service. |
+| `PlayerProfile` | Profil de jeu d'un étudiant. `studentId` = numéro d'étudiant (claim `etudiant_id` du JWT, sinon `sub`) : **référence externe**, pas de clé étrangère vers un autre service. |
 | `Avatar` / `Emblem` | Catalogues d'images pour l'identité de l'étudiant et de l'équipe. |
 | `Level` | Table de référence des paliers de points. |
 | `Badge` / `BadgeRule` | Un badge possède une ou plusieurs règles déclenchées par un type d'événement. Les règles sont **paramétrables** par l'enseignant (pas codées en dur). |
@@ -352,6 +352,7 @@ Base : `http://gateway:8080/api/gamification` · format JSON · pagination `?pag
 | Méthode | URI | Rôle | Description | Codes |
 |---|---|---|---|---|
 | GET | `/teams/{teamId}` | membres, TEACHER | Identité de l'équipe | 200, 403, 404 |
+| POST | `/teams/sync/{groupId}` | TEACHER, ADMIN | Importer un groupe par appel synchrone OpenFeign | 200, 403, 404, 502, 503 |
 | PATCH | `/teams/{teamId}/identity` | STUDENT membre | Nom et emblème `{ "name": "...", "emblemId": 2 }` | 200, 400, 403 (non membre), 404, 409 (nom pris dans le module) |
 | GET | `/teams/{teamId}/dashboard` | membres, TEACHER | Jauge de progression, points, répartition des contributions, badges d'équipe | 200, 403, 404 |
 | GET | `/courses/{courseId}/leaderboard` | STUDENT, TEACHER | Classement **des équipes** du module | 200, 404 |
@@ -498,19 +499,21 @@ public interface GroupClient {
 | Situation | Comportement prévu |
 |---|---|
 | **Gamification Service arrêté** | Files RabbitMQ **durables** : les événements s'accumulent et sont traités au redémarrage. Les autres services continuent de fonctionner normalement (la gamification n'est pas sur leur chemin critique). |
-| **Course / Group Service indisponible** lors d'un appel Feign | Resilience4j : *timeout* 2 s, 2 tentatives, puis **circuit breaker** ouvert. Le *fallback* lève une exception récupérable : le message est rejeté et **re-livré plus tard** (retry avec délai) au lieu d'être perdu. |
+| **Course / Group Service indisponible** lors d'un appel Feign | Resilience4j : *timeout* 2 s, puis **circuit breaker** ouvert après trop d'échecs. Le *fallback* lève une exception récupérable : le message est rejeté et **re-livré plus tard** (retry avec délai) au lieu d'être perdu. |
 | **Message en échec répété** (données invalides) | Après 3 tentatives → **Dead Letter Queue** `gamification.dlq` pour analyse, sans bloquer la file. |
 | **Message reçu deux fois** (at-least-once) | Idempotence : vérification dans `processed_event` + contraintes `UNIQUE` sur `point_transaction` et `badge_award`. |
-| **RabbitMQ indisponible** à la publication de `badge.awarded` | La transaction métier est déjà validée ; la publication est retentée (retry Spring AMQP). Évolution possible : *pattern Outbox*. |
-| **MySQL indisponible** | Le service renvoie `503 Service Unavailable` ; l'*actuator health* passe à `DOWN` et Eureka / la Gateway arrêtent de router vers l'instance. |
+| **RabbitMQ indisponible** à la publication de `badge.awarded` | La transaction métier est déjà validée ; l'échec de publication est journalisé, l'événement n'est pas renvoyé. Évolution possible : *pattern Outbox*. |
+| **MySQL indisponible** | Le service renvoie `503 Service Unavailable` ; l'*actuator health* passe à `DOWN` et Eureka / la Gateway arrêtent de router vers l'instance (`eureka.client.healthcheck.enabled: true`). |
 
 ---
 
 ## 9. Sécurité
 
+> Démonstration pas à pas (Keycloak, OpenFeign, RabbitMQ) : `docs/GUIDE-KEYCLOAK-COMMUNICATION.md`.
+
 - Le service est un **OAuth2 Resource Server** : il valide le JWT émis par Keycloak (realm de la plateforme) transmis par la Gateway.
-- Rôles du realm utilisés : `STUDENT`, `TEACHER`, `ADMIN` → `@PreAuthorize("hasRole('TEACHER')")`.
-- L'identité de l'étudiant (`studentId`) est **toujours lue depuis le token** (`sub`), jamais depuis le corps de la requête → un étudiant ne peut pas s'attribuer des points.
+- Rôles utilisés (rôles du client `apiGateway` ou du realm) : `STUDENT`, `TEACHER`, `ADMIN` → `@PreAuthorize("hasRole('TEACHER')")`.
+- L'identité de l'étudiant (`studentId`) est **toujours lue depuis le token** (`etudiant_id`, sinon `sub`), jamais depuis le corps de la requête → un étudiant ne peut pas s'attribuer des points.
 - Vérifications métier : seul un membre peut renommer son équipe ; un kudos n'est possible qu'entre membres de la même équipe.
 - Les appels Feign inter-services propagent le token (ou utilisent un client *client_credentials* Keycloak).
 
@@ -649,6 +652,10 @@ Seul **MySQL** est nécessaire (XAMPP / WAMP). Keycloak, RabbitMQ et Eureka sont
 
 Scénario de démo dans Swagger : `groups.published` avec `"memberIds":["student1","student2"]`, puis `profile.completed` et `deliverable.submitted` (corps de la section 13.2, en remplaçant `S1_ID` / `S2_ID` par `student1` / `student2`), puis `GET /players/me`, `GET /teams/1/dashboard`, `GET /courses/1/leaderboard`.
 
+**Avec Eureka (recommandé pour la démo)** : lancer dans l'ordre `discovery-server`, `gamification-service`, puis `api-gateway`, les deux derniers avec les profils **`local,eureka`** (dans cet ordre). `GAMIFICATION-SERVICE` et `API-GATEWAY` apparaissent sur http://localhost:8761.
+
+> Sans profil, le service attend MySQL (mot de passe `root`), RabbitMQ, Keycloak et Eureka.
+
 **Passer par l'API Gateway (facultatif)** : lancer aussi `api-gateway` avec le profil **`local`** (*Active profiles : `local`*, ou `mvn spring-boot:run -Dspring-boot.run.profiles=local`). La Gateway route alors directement vers `http://localhost:8084` (sans Eureka) et ne demande pas de jeton (sans Keycloak). Le CORS, le circuit breaker et `X-Correlation-Id` restent actifs.
 
 | Démo via la Gateway | Résultat |
@@ -659,7 +666,11 @@ Scénario de démo dans Swagger : `groups.published` avec `"memberIds":["student
 
 > Ces profils servent uniquement à la démonstration. La sécurité Keycloak et la découverte Eureka réelles (profil par défaut) restent dans le code : `security/SecurityConfig.java` des deux projets.
 
-### Démarrage complet (Docker : MySQL + RabbitMQ + Keycloak)
+### Tout lancer avec Docker Compose
+
+Dans le dossier `Backend` : `docker compose up --build -d` (voir `GUIDE-DOCKER.md`).
+
+### Développement : Docker pour MySQL, RabbitMQ et Keycloak, services dans l'IDE
 
 **Prérequis :** JDK 17+, Maven, Docker Desktop, un serveur Eureka sur le port 8761 (infrastructure commune).
 
