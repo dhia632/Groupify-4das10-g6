@@ -1,5 +1,5 @@
 package tn.esprit.microservicecours.controller;
-
+import tn.esprit.microservicecours.producer.GroupeProducer;
 
 import tn.esprit.microservicecours.entity.*;
 import tn.esprit.microservicecours.repository.*;
@@ -10,7 +10,11 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 import java.util.List;
-
+import org.springframework.context.ApplicationEventPublisher;
+import tn.esprit.microservicecours.entity.Affectation;
+import tn.esprit.microservicecours.event.GroupesPubliesEvent;
+import tn.esprit.microservicecours.repository.AffectationRepository;
+import tn.esprit.microservicecours.repository.GroupeRepository;
 @RestController
 @RequestMapping("/api/grouping-requests")
 @RequiredArgsConstructor
@@ -19,7 +23,9 @@ public class DemandeController {
 
     private final DemandeConstitutionRepository demandes;
     private final VersionGroupesRepository versions;
-
+    private final ApplicationEventPublisher events;
+    private final GroupeRepository groupes;
+    private final AffectationRepository affectations;
     @GetMapping("/{id}")
     public DemandeConstitution get(@PathVariable Long id) {
         return find(id);
@@ -57,8 +63,14 @@ public class DemandeController {
         last.setPubliee(true);
         versions.save(last);
         demande.setStatut("PUBLIEE");
-        return demandes.save(demande);
-    }
+        DemandeConstitution saved = demandes.save(demande);
+        var infos = groupes.findByVersionId(last.getId()).stream()
+                .map(g -> new GroupesPubliesEvent.GroupeInfo(g.getId(), g.getNom(),
+                        affectations.findByGroupeId(g.getId()).stream()
+                                .map(Affectation::getEtudiantId).toList()))
+                .toList();
+        events.publishEvent(new GroupesPubliesEvent(id, saved.getProjet().getId(),
+                saved.getProjet().getClasse().getId(), infos));        return saved;    }
 
     private DemandeConstitution find(Long id) {
         return demandes.findById(id)

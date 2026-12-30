@@ -1,10 +1,13 @@
 package tn.esprit.microservicecours.controller;
 
-import tn.esprit.microservicecours.entity.Module;
-import tn.esprit.microservicecours.repository.ModuleRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import tn.esprit.microservicecours.entity.Module;
+import tn.esprit.microservicecours.service.ModuleService;
+
 import java.util.List;
 
 @RestController
@@ -12,16 +15,34 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ModuleController {
 
-    private final ModuleRepository repo;
+    private final ModuleService service;
 
     @GetMapping
     public List<Module> list() {
-        return repo.findAll();
+        return service.list();
     }
 
+    @GetMapping("/{id}")
+    public Module get(@PathVariable Long id) {
+        return service.get(id);
+    }
+
+    @Operation(summary = "Créer un module (409 si le code existe déjà)")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Module create(@RequestBody Module module) {
-        return repo.save(module);
+    public Module create(@Valid @RequestBody Module module) {
+        return service.create(module);
+    }
+
+    @PutMapping("/{id}")
+    public Module update(@PathVariable Long id, @Valid @RequestBody Module module) {
+        return service.update(id, module);
+    }
+
+    @Operation(summary = "Supprimer un module (409 s'il a des projets)")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        service.delete(id);
     }
 }

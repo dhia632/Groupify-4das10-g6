@@ -88,4 +88,9 @@ public class GroupeController {
         return groupes.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Groupe introuvable"));
     }
+    @GetMapping("/student/{etudiantId}")
+    public List<Groupe> groupsOfStudent(@PathVariable Long etudiantId) {
+        return affectations.findByEtudiantIdAndGroupeVersionPublieeTrue(etudiantId)
+                .stream().map(Affectation::getGroupe).toList();
+    }
 }
