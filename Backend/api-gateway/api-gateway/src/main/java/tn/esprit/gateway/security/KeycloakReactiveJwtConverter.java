@@ -10,16 +10,28 @@ import reactor.core.publisher.Mono;
 
 import java.util.*;
 
-/** Rôles de realm Keycloak (realm_access.roles) -> autorités ROLE_xxx. */
+/**
+ * Rôles Keycloak -> autorités ROLE_xxx. Spring ne lit pas ces claims tout seul.
+ * Deux emplacements : rôles du client "apiGateway" (resource_access.apiGateway.roles) et rôles de realm (realm_access.roles).
+ */
 public class KeycloakReactiveJwtConverter implements Converter<Jwt, Mono<AbstractAuthenticationToken>> {
+
+    private static final String CLIENT_ID = "apiGateway";
 
     @Override
     public Mono<AbstractAuthenticationToken> convert(Jwt jwt) {
         Set<GrantedAuthority> authorities = new HashSet<>();
-        Map<String, Object> realmAccess = jwt.getClaimAsMap("realm_access");
-        if (realmAccess != null && realmAccess.get("roles") instanceof Collection<?> roles) {
-            roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + r.toString().toUpperCase(Locale.ROOT))));
+        addRoles(jwt.getClaimAsMap("realm_access"), authorities);
+        Map<String, Object> resourceAccess = jwt.getClaimAsMap("resource_access");
+        if (resourceAccess != null) {
+            addRoles(resourceAccess.get(CLIENT_ID), authorities);
         }
         return Mono.just(new JwtAuthenticationToken(jwt, authorities, jwt.getClaimAsString("preferred_username")));
+    }
+
+    private static void addRoles(Object access, Set<GrantedAuthority> authorities) {
+        if (access instanceof Map<?, ?> map && map.get("roles") instanceof Collection<?> roles) {
+            roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + r.toString().toUpperCase(Locale.ROOT))));
+        }
     }
 }

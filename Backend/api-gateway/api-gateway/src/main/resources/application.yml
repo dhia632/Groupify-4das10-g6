@@ -1,5 +1,5 @@
 server:
-  port: 8081
+  port: ${PORT:8080}        # même port que dans proxy.conf.json du front (8081 = auth-service)
 
 spring:
   application:
@@ -12,7 +12,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/${KEYCLOAK_REALM:groupify}
+          issuer-uri: ${KEYCLOAK_PUBLIC_URL:${KEYCLOAK_URL:http://localhost:8180}}/realms/${KEYCLOAK_REALM:groupify}
           jwk-set-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/${KEYCLOAK_REALM:groupify}/protocol/openid-connect/certs
 
   cloud:
@@ -23,22 +23,59 @@ spring:
           default-filters:
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_UNIQUE
           routes:
-            # ---------------------------------------------------------------- Course / Group Service
-            - id: course-group-service
-              uri: http://localhost:8083
+            # Une seule liste de routes pour tous les profils : seules les adresses changent (voir "services" plus bas)
+
+            # ---------------------------------------------------------------- Auth
+            - id: auth-service
+              uri: ${services.auth}
               predicates:
-                - Path=/api/modules/**, /api/classes/**, /api/projects/**, /api/groups/**
+                - Path=/api/auth/**, /api/users/**, /api/departments/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: authCB
+                    fallbackUri: forward:/fallback/auth-service
+
+            # ---------------------------------------------------------------- Profiling
+            - id: profiling-service
+              uri: ${services.profiling}
+              predicates:
+                - Path=/api/profiles/**, /api/imports/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: profilingCB
+                    fallbackUri: forward:/fallback/profiling-service
+
+            # ---------------------------------------------------------------- Course / Group
+            - id: course-group-service
+              uri: ${services.course-group}
+              predicates:
+                - Path=/api/modules/**, /api/classes/**, /api/courses/**, /api/projects/**, /api/groups/**, /api/deliverables/**, /api/grouping-requests/**, /api/projets/**, /api/demandes/**, /api/versions/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: courseGroupCB
+                    fallbackUri: forward:/fallback/course-group-service
 
             - id: course-health
-              uri: http://localhost:8083
+              uri: ${services.course-group}
               predicates:
                 - Path=/course-service/actuator/health
               filters:
                 - StripPrefix=1
 
-            # ---------------------------------------------------------------- API REST du Gamification Service
+            # Documentation OpenAPI du Course / Group Service
+            - id: course-group-docs
+              uri: ${services.course-group}
+              predicates:
+                - Path=/docs/course-group/**
+              filters:
+                - RewritePath=/docs/course-group/(?<path>.*), /$\{path}
+
+            # ---------------------------------------------------------------- Gamification
             - id: gamification-service
-              uri: lb://gamification-service
+              uri: ${services.gamification}
               predicates:
                 - Path=/api/gamification/**
               filters:
@@ -47,27 +84,78 @@ spring:
                     name: gamificationCB
                     fallbackUri: forward:/fallback/gamification-service
 
-            # ---------------------------------------------------------------- Documentation OpenAPI du Gamification Service
-            # /docs/gamification/v3/api-docs  ->  gamification-service/v3/api-docs
+            # Documentation OpenAPI : /docs/gamification/v3/api-docs  ->  gamification-service/v3/api-docs
             - id: gamification-docs
-              uri: lb://gamification-service
+              uri: ${services.gamification}
               predicates:
                 - Path=/docs/gamification/**
               filters:
                 - RewritePath=/docs/gamification/(?<path>.*), /$\{path}
 
-            # ---------------------------------------------------------------- ML Clustering Engine (FastAPI)
+            # ---------------------------------------------------------------- Analytics
+            - id: analytics-service
+              uri: ${services.analytics}
+              predicates:
+                - Path=/api/analytics/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: analyticsCB
+                    fallbackUri: forward:/fallback/analytics-service
+
+            # ---------------------------------------------------------------- Feedback
+            - id: feedback-service
+              uri: ${services.feedback}
+              predicates:
+                - Path=/api/feedback/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: feedbackCB
+                    fallbackUri: forward:/fallback/feedback-service
+
+            # ---------------------------------------------------------------- Notification (commun)
+            - id: notification-service
+              uri: ${services.notification}
+              predicates:
+                - Path=/api/notifications/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: notificationCB
+                    fallbackUri: forward:/fallback/notification-service
+
+            # ---------------------------------------------------------------- ML Clustering (FastAPI)
             - id: ml-clustering-engine
-              uri: http://localhost:8000
+              uri: ${services.clustering}
               predicates:
                 - Path=/api/clustering/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: clusteringCB
+                    fallbackUri: forward:/fallback/ml-clustering-engine
+
+# Adresse de chaque microservice. "lb://<nom>" = nom demandé à Eureka (spring.application.name) + répartition de charge.
+services:
+  auth: lb://auth-service
+  profiling: lb://profiling-service
+  course-group: lb://course-group-service
+  gamification: lb://gamification-service
+  analytics: lb://analytics-service
+  feedback: lb://feedback-service
+  notification: lb://notification-service
+  clustering: lb://ml-clustering-engine
 
 eureka:
   client:
     service-url:
       defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+    registry-fetch-interval-seconds: 10
   instance:
     prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
 
 # Circuit breaker : la gateway coupe un service défaillant et répond par le fallback (503)
 resilience4j:
@@ -83,6 +171,11 @@ resilience4j:
     configs:
       default:
         timeout-duration: 5s
+    instances:
+      clusteringCB:
+        timeout-duration: 60s     # le calcul des groupes peut être long
+      profilingCB:
+        timeout-duration: 30s     # import CSV
 
 app:
   cors:
@@ -94,6 +187,8 @@ springdoc:
     urls:
       - name: gamification-service
         url: /docs/gamification/v3/api-docs
+      - name: course-group-service
+        url: /docs/course-group/v3/api-docs
 
 management:
   endpoints:
