@@ -10,6 +10,7 @@ import tn.esprit.profiling.entity.ProfileStatus;
 import tn.esprit.profiling.entity.StudentProfile;
 import tn.esprit.profiling.exception.ProfileAlreadyExistsException;
 import tn.esprit.profiling.exception.ProfileNotFoundException;
+import tn.esprit.profiling.producer.ProfileProducer;
 import tn.esprit.profiling.repository.StudentProfileRepository;
 
 import java.time.LocalDateTime;
@@ -19,6 +20,7 @@ import java.time.LocalDateTime;
 public class ProfileService {
 
     private final StudentProfileRepository repository;
+    private final ProfileProducer profileProducer;
 
     public ProfileResponse create(CreateProfileRequest request) {
         if (repository.findByStudentId(request.studentId()).isPresent()) {
@@ -30,7 +32,10 @@ public class ProfileService {
         profile.setStatus(ProfileStatus.IN_PROGRESS);
         profile.setCompletionRate(25);          // le GPA est renseigné : 1 élément sur 4
         profile.setUpdatedAt(LocalDateTime.now());
-        return ProfileResponse.from(repository.save(profile));
+        StudentProfile saved = repository.save(profile);
+        String message = "Nouveau profil créé : " + saved.getStudentId();
+        profileProducer.envoyerNotification(message);  // après le save
+        return ProfileResponse.from(saved);
     }
 
     public ProfileResponse findByStudentId(String studentId) {
