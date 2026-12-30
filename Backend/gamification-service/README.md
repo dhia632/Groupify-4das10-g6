@@ -411,7 +411,7 @@ flowchart LR
     FE[Frontend Angular] -->|REST via Gateway| GW[API Gateway]
     GW --> GAM[Gamification Service]
     PROF[Profiling Service] -- profile.completed --> MQ[(RabbitMQ<br/>platform.events)]
-    GRP[Course / Group Service] -- groups.published<br/>contribution.recorded<br/>deliverable.submitted --> MQ
+    GRP[Course / Group Service] -- groupes.publies<br/>contribution.recorded<br/>deliverable.submitted --> MQ
     MQ --> GAM
     GAM -- badge.awarded<br/>level.up<br/>team.points.updated --> MQ
     MQ --> ANA[Analytics Service]
@@ -432,6 +432,15 @@ flowchart LR
 | `groups.published` | Course / Group | `eventId, courseId, groups[{groupId, defaultName, memberIds[], deliverablesTotal}]` | Crée `Team` + `TeamMembership`, +10 pts par membre |
 | `contribution.recorded` | Course / Group | `eventId, groupId, studentId, type, recordedAt` | +5 pts (plafond), mise à jour de la série de jours, badges `FIRST_STEP` / `REGULAR` |
 | `deliverable.submitted` | Course / Group | `eventId, groupId, deliverableId, dueDate, submittedAt` | Progression de l'équipe, +30 ou +10 pts par membre, badges `ON_TIME` / `DREAM_TEAM` |
+
+**Intégration avec Course / Group :**
+
+| Message | Où il arrive | Classe | Traitement |
+|---|---|---|---|
+| Groupes validés | exchange fanout `groupes.publies` → `gamification.groupes.queue` | `CourseGroupConsumer` | Demande le module (OpenFeign), crée l'équipe, +10 pts par membre |
+| Contribution, livrable rendu | `platform.events` → `gamification.queue` | `EventConsumer` | Points et badges ; si l'équipe est inconnue, elle est demandée avec OpenFeign |
+
+Les formats sont vérifiés par `CourseGroupCommunicationTest`.
 
 **Événements publiés :**
 
@@ -481,6 +490,7 @@ sequenceDiagram
 | Sens | Appel | Données échangées | Quand |
 |---|---|---|---|
 | Gamification → Course / Group | `GET /api/groups/{groupId}` | `groupId, courseId, name, memberIds[]` | Réconciliation : un événement arrive pour une équipe inconnue localement (ex. `groups.published` perdu ou arrivé dans le désordre) |
+| Gamification → Course / Group | `GET /api/projects/{id}`, `GET /api/groups/{id}/members` | module du projet, membres du groupe | Création de l'équipe |
 | Analytics → Gamification | `GET /api/gamification/courses/{courseId}/engagement` | points moyens par équipe, badges distribués, taux d'étudiants actifs | Construction des indicateurs administratifs |
 | Frontend → Gamification (via Gateway) | tous les endpoints du §6 | DTO JSON | Affichage des écrans |
 
@@ -499,7 +509,7 @@ public interface GroupClient {
 | Situation | Comportement prévu |
 |---|---|
 | **Gamification Service arrêté** | Files RabbitMQ **durables** : les événements s'accumulent et sont traités au redémarrage. Les autres services continuent de fonctionner normalement (la gamification n'est pas sur leur chemin critique). |
-| **Course / Group Service indisponible** lors d'un appel Feign | Resilience4j : *timeout* 2 s, puis **circuit breaker** ouvert après trop d'échecs. Le *fallback* lève une exception récupérable : le message est rejeté et **re-livré plus tard** (retry avec délai) au lieu d'être perdu. |
+| **Course / Group Service indisponible** lors d'un appel Feign | Resilience4j : *timeout* 5 s, puis **circuit breaker** ouvert après trop d'échecs. Le *fallback* lève une exception récupérable : le message est rejeté et **re-livré plus tard** (retry avec délai) au lieu d'être perdu. |
 | **Message en échec répété** (données invalides) | Après 3 tentatives → **Dead Letter Queue** `gamification.dlq` pour analyse, sans bloquer la file. |
 | **Message reçu deux fois** (at-least-once) | Idempotence : vérification dans `processed_event` + contraintes `UNIQUE` sur `point_transaction` et `badge_award`. |
 | **RabbitMQ indisponible** à la publication de `badge.awarded` | La transaction métier est déjà validée ; l'échec de publication est journalisé, l'événement n'est pas renvoyé. Évolution possible : *pattern Outbox*. |
