@@ -509,7 +509,7 @@ public interface GroupClient {
 
 ## 9. Sécurité
 
-> Démonstration pas à pas (Keycloak, OpenFeign, RabbitMQ) : `docs/GUIDE-KEYCLOAK-COMMUNICATION.md`.
+> Démonstration pas à pas (Keycloak, OpenFeign, RabbitMQ) : `postman/groupify-gamification.postman_collection.json`.
 
 - Le service est un **OAuth2 Resource Server** : il valide le JWT émis par Keycloak (realm de la plateforme) transmis par la Gateway.
 - Rôles utilisés (rôles du client `apiGateway` ou du realm) : `STUDENT`, `TEACHER`, `ADMIN` → `@PreAuthorize("hasRole('TEACHER')")`.
@@ -668,7 +668,7 @@ Scénario de démo dans Swagger : `groups.published` avec `"memberIds":["student
 
 ### Tout lancer avec Docker Compose
 
-Dans le dossier `Backend` : `docker compose up --build -d` (voir `GUIDE-DOCKER.md`).
+Dans le dossier `Backend` : `docker compose up --build -d`.
 
 ### Développement : Docker pour MySQL, RabbitMQ et Keycloak, services dans l'IDE
 

@@ -112,7 +112,7 @@ docker build -t groupify/discovery-server .
 docker run -p 8761:8761 groupify/discovery-server
 ```
 
-Tout le backend : `docker compose up --build -d` dans `Backend` (voir `GUIDE-DOCKER.md`).
+Tout le backend : `docker compose up --build -d` dans `Backend`.
 
 Si un service démarre avant Eureka, ce n'est pas grave : le client Eureka réessaie de s'enregistrer automatiquement.
 
