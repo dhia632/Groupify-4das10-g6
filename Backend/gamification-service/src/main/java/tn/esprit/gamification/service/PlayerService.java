@@ -38,10 +38,10 @@ public class PlayerService {
     @Transactional
     public PlayerProfile getOrCreate(String studentId, String displayName) {
         PlayerProfile player = playerRepository.findByStudentId(studentId)
-                .orElseGet(() -> playerRepository.save(PlayerProfile.builder()
-                        .studentId(studentId)
-                        .displayName(displayName)
-                        .build()));
+                .orElseGet(() -> {
+                    playerRepository.insertIfAbsent(studentId, displayName);
+                    return playerRepository.findByStudentIdForUpdate(studentId).orElseThrow();
+                });
         if (displayName != null && !displayName.isBlank() && !displayName.equals(player.getDisplayName())) {
             player.setDisplayName(displayName);
         }

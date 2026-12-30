@@ -4,6 +4,7 @@ import feign.RequestInterceptor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.client.*;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -12,9 +13,11 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
  * Les appels Feign partent souvent d'un listener RabbitMQ, donc sans utilisateur connecté.
  * Le service s'authentifie lui-même auprès de Keycloak (grant client_credentials)
  * et ajoute le jeton obtenu dans l'en-tête Authorization.
+ * Inactif avec le profil "local", où Keycloak n'est pas lancé.
  */
 @Slf4j
 @Configuration
+@Profile("!local")
 public class FeignAuthConfig {
 
     private static final String REGISTRATION_ID = "keycloak-service";

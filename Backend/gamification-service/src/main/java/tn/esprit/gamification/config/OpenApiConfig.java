@@ -6,10 +6,13 @@ import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import org.springdoc.core.customizers.OperationCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.util.List;
 
@@ -51,5 +54,25 @@ public class OpenApiConfig {
                                 .type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer")
                                 .bearerFormat("JWT")));
+    }
+
+    /** Ajoute à chaque endpoint les codes d'erreur communs, sans les répéter dans les contrôleurs. */
+    @Bean
+    public OperationCustomizer commonErrorResponses() {
+        return (operation, handlerMethod) -> {
+            var responses = operation.getResponses();
+            if (responses == null) {
+                return operation;
+            }
+            responses.putIfAbsent("401", new ApiResponse().description("Jeton absent, invalide ou expiré"));
+            if (handlerMethod.hasMethodAnnotation(PreAuthorize.class)) {
+                responses.putIfAbsent("403", new ApiResponse().description("Rôle insuffisant"));
+            }
+            if (handlerMethod.getMethodParameters().length > 0) {
+                responses.putIfAbsent("400", new ApiResponse().description("Paramètre ou corps invalide"));
+                responses.putIfAbsent("404", new ApiResponse().description("Ressource introuvable"));
+            }
+            return operation;
+        };
     }
 }

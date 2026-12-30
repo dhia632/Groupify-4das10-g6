@@ -69,6 +69,28 @@ public class RabbitConfig {
         return BindingBuilder.bind(gamificationDeadLetterQueue).to(deadLetterExchange).with(props.deadLetterQueue());
     }
 
+    // ------------------------------------------------ Course / Group Service (exchange fanout "groupes.publies")
+
+    /** Exchange du producteur, déclaré ici aussi (mêmes options) pour que l'ordre de démarrage n'ait pas d'importance. */
+    @Bean
+    public FanoutExchange groupesPubliesExchange() {
+        return new FanoutExchange(props.groupsExchange());
+    }
+
+    /** Queue propre à la gamification : chaque consommateur possède la sienne. */
+    @Bean
+    public Queue groupesPubliesQueue() {
+        return QueueBuilder.durable(props.groupsQueue())
+                .deadLetterExchange(props.deadLetterExchange())
+                .deadLetterRoutingKey(props.deadLetterQueue())
+                .build();
+    }
+
+    @Bean
+    public Binding groupesPubliesBinding(FanoutExchange groupesPubliesExchange, Queue groupesPubliesQueue) {
+        return BindingBuilder.bind(groupesPubliesQueue).to(groupesPubliesExchange);
+    }
+
     /** JSON dans les deux sens ; le type cible est déduit de la signature du listener (pas du header __TypeId__). */
     @Bean
     public MessageConverter jsonMessageConverter(ObjectMapper objectMapper) {

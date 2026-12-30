@@ -66,9 +66,11 @@ public class EventProcessingService {
     }
 
     private void onProfileCompleted(String eventId, ProfileCompleted p) {
+        // Clé métier : le profil complété ne rapporte des points qu'une fois, même si l'événement est republié
+        String source = "profile:" + p.studentId();
         PlayerProfile player = playerService.getOrCreate(p.studentId(), p.displayName());
         Team team = playerService.currentTeam(p.studentId());
-        pointService.credit(player, team, rules().profileCompletedPoints(), EventType.PROFILE_COMPLETED, eventId);
+        pointService.credit(player, team, rules().profileCompletedPoints(), EventType.PROFILE_COMPLETED, source);
         badgeEngine.evaluate(EventType.PROFILE_COMPLETED, List.of(player), team, eventId);
     }
 
@@ -77,7 +79,9 @@ public class EventProcessingService {
             Team team = teamService.getOrCreateFromGroup(g.groupId(), p.courseId(), g.name(),
                     g.memberIds(), g.deliverablesTotal());
             List<PlayerProfile> members = teamService.members(team);
-            members.forEach(m -> pointService.credit(m, team, rules().groupJoinedPoints(), EventType.GROUP_JOINED, eventId));
+            // Clé métier : un groupe republié ne crédite que ses nouveaux membres
+            String source = "group:" + g.groupId();
+            members.forEach(m -> pointService.credit(m, team, rules().groupJoinedPoints(), EventType.GROUP_JOINED, source));
             badgeEngine.evaluate(EventType.GROUP_JOINED, members, team, eventId);
         }
     }
@@ -102,9 +106,25 @@ public class EventProcessingService {
     }
 
     private void onDeliverable(String eventId, DeliverableSubmitted p) {
+        // Un même livrable rendu plusieurs fois ne compte qu'une fois, même avec un nouvel eventId
+        if (p.deliverableId() != null) {
+            String source = "deliverable:" + p.groupId() + ":" + p.deliverableId();
+            if (processedEventRepository.existsById(source)) {
+                log.info("Livrable {} du groupe {} déjà comptabilisé : ignoré", p.deliverableId(), p.groupId());
+                return;
+            }
+            processedEventRepository.save(ProcessedEvent.builder()
+                    .eventId(source)
+                    .eventType(RabbitConfig.DELIVERABLE_SUBMITTED)
+                    .processedAt(LocalDateTime.now())
+                    .build());
+        }
         Team team = teamService.findOrReconcile(p.groupId());
         boolean onTime = p.dueDate() == null || p.submittedAt() == null || !p.submittedAt().isAfter(p.dueDate());
 
+        if (p.deliverablesTotal() != null && p.deliverablesTotal() > team.getDeliverablesTotal()) {
+            team.setDeliverablesTotal(p.deliverablesTotal());      // pour le pourcentage de progression
+        }
         team.setDeliverablesSubmitted(team.getDeliverablesSubmitted() + 1);
         if (team.getDeliverablesSubmitted() > team.getDeliverablesTotal()) {
             team.setDeliverablesTotal(team.getDeliverablesSubmitted());

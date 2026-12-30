@@ -32,6 +32,7 @@ public final class InboundPayloads {
 
     /** routing key : deliverable.submitted (Course / Group Service) */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record DeliverableSubmitted(Long groupId, Long deliverableId, Instant dueDate, Instant submittedAt) {
+    public record DeliverableSubmitted(Long groupId, Long deliverableId, Instant dueDate, Instant submittedAt,
+                                       Integer deliverablesTotal) {
     }
 }

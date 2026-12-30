@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tn.esprit.gamification.client.GroupClient;
@@ -69,10 +70,32 @@ public class TeamService {
     public Team findOrReconcile(Long groupId) {
         return teamRepository.findByGroupId(groupId).orElseGet(() -> {
             log.info("Équipe inconnue pour le groupe {} : réconciliation via course-group-service", groupId);
-            GroupDTO group = groupClient.getGroup(groupId);
-            return getOrCreateFromGroup(group.id(), group.courseId(), group.name(),
-                    group.memberIds(), group.deliverablesTotal());
+            return importGroup(groupId);
         });
+    }
+
+    /**
+     * Communication SYNCHRONE à la demande de l'enseignant : interroge le Course / Group Service (OpenFeign)
+     * et attend sa réponse pour créer ou compléter l'équipe. 404 si le groupe n'existe pas, 503 si le service est arrêté.
+     */
+    @Transactional
+    public TeamDTO syncFromGroup(Long groupId) {
+        return mapper.toDto(importGroup(groupId));
+    }
+
+    /** Deux appels OpenFeign (le groupe, puis ses membres), puis création de l'équipe. */
+    private Team importGroup(Long groupId) {
+        GroupDTO group = groupClient.getGroup(groupId);
+        if (group == null || group.id() == null || group.moduleId() == null) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Réponse incomplète du Course / Group Service pour le groupe " + groupId);
+        }
+        if (!group.estPublie()) {
+            throw ApiException.conflict("Le groupe " + groupId + " n'est pas encore validé par l'enseignant");
+        }
+        List<String> memberIds = groupClient.getMembers(groupId).stream()
+                .map(m -> String.valueOf(m.etudiantId()))
+                .toList();
+        return getOrCreateFromGroup(group.id(), group.moduleId(), group.nom(), memberIds, 0);
     }
 
     // ------------------------------------------------------------------ API REST

@@ -5,6 +5,11 @@ spring:
   application:
     name: gamification-service
 
+  # Aucun profil actif par défaut : Eureka, RabbitMQ et Keycloak sont utilisés.
+  # Pour développer sans Keycloak ni RabbitMQ, choisir le profil au lancement :
+  #   local         -> MySQL seul (pas d'Eureka)
+  #   local,eureka  -> MySQL + Eureka
+
   # Config Server facultatif : le service démarre même s'il n'est pas lancé
   config:
     import: "optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}"
@@ -12,7 +17,7 @@ spring:
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/gamification_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
     username: ${MYSQL_USER:root}
-    password: ${MYSQL_PASSWORD:root}
+    password: ${MYSQL_PASSWORD:root}      # comme docker-compose.dev.yml (le profil local utilise un mot de passe vide)
   jpa:
     hibernate:
       ddl-auto: update
@@ -27,8 +32,14 @@ spring:
     port: 5672
     username: ${RABBITMQ_USER:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    connection-timeout: 2s                 # RabbitMQ arrêté : échouer vite
+    publisher-confirm-type: correlated     # le broker confirme la réception de chaque message
+    publisher-returns: true                # être prévenu si aucune queue ne reçoit le message
+    template:
+      mandatory: true
     listener:
       simple:
+        prefetch: 10                       # au plus 10 messages non acquittés en même temps
         # 3 tentatives puis rejet -> le message part dans la Dead Letter Queue
         default-requeue-rejected: false
         retry:
@@ -42,7 +53,7 @@ spring:
       # Validation des JWT émis par Keycloak (pas d'appel à Keycloak au démarrage grâce à jwk-set-uri)
       resourceserver:
         jwt:
-          issuer-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/${KEYCLOAK_REALM:groupify}
+          issuer-uri: ${KEYCLOAK_PUBLIC_URL:${KEYCLOAK_URL:http://localhost:8180}}/realms/${KEYCLOAK_REALM:groupify}
           jwk-set-uri: ${KEYCLOAK_URL:http://localhost:8180}/realms/${KEYCLOAK_REALM:groupify}/protocol/openid-connect/certs
       # Jeton technique (client_credentials) utilisé par Feign quand il n'y a pas d'utilisateur (ex. listener RabbitMQ)
       client:
@@ -65,13 +76,20 @@ spring:
           default:
             connect-timeout: 2000
             read-timeout: 2000
+            logger-level: basic            # affiche chaque appel Feign dans la console
 
 eureka:
   client:
     service-url:
       defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+    registry-fetch-interval-seconds: 10
+    # Publie dans Eureka la vraie santé (/actuator/health) : MySQL en panne -> instance DOWN
+    healthcheck:
+      enabled: true
   instance:
     prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
 
 resilience4j:
   circuitbreaker:
@@ -85,14 +103,34 @@ resilience4j:
       default:
         timeout-duration: 3s
 
+# Contenu affiché par /actuator/info
+info:
+  app:
+    name: gamification-service
+    version: 1.0.0
+    description: Points, badges, équipes et classement de Groupify
+    team: Groupify
+
+logging:
+  level:
+    tn.esprit.gamification.client: DEBUG       # appels Feign
+    tn.esprit.gamification.messaging: DEBUG    # confirmations RabbitMQ
+
 management:
+  info:
+    env:
+      enabled: true      # publie les propriétés info.* dans /actuator/info
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: always
+  health:
+    # L'API REST fonctionne sans RabbitMQ : sa panne ne doit pas retirer le service d'Eureka
+    rabbit:
+      enabled: false
 
 springdoc:
   swagger-ui:
@@ -105,6 +143,8 @@ gamification:
     queue: gamification.queue
     dead-letter-exchange: platform.events.dlx
     dead-letter-queue: gamification.dlq
+    groups-exchange: groupes.publies          # exchange fanout du Course / Group Service
+    groups-queue: gamification.groupes.queue
     publish-enabled: true
   rules:
     contribution-points: 5
@@ -116,3 +156,4 @@ gamification:
     kudos-points: 5
     kudos-weekly-quota: 3
     daily-activity-points: 2
+
