@@ -2,6 +2,7 @@
 # Profil "local" : démo sans Docker. MySQL seul suffit.
 #  - Keycloak désactivé : un utilisateur fictif est injecté (voir LocalSecurityConfig)
 #  - RabbitMQ, Eureka et Config Server désactivés
+#  - Pour garder Eureka : profils "local,eureka" (dans cet ordre)
 #  - Les événements sont simulés via /api/gamification/dev/events/{routingKey}
 # NE PAS utiliser en production.
 # =====================================================================

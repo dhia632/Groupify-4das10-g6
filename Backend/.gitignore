@@ -1,0 +1,8 @@
+target/
+.idea/
+*.iml
+*.log
+ERREUR.txt
+journal.txt
+etat.txt
+rabbit.txt

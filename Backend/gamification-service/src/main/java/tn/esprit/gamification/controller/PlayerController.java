@@ -3,6 +3,7 @@ package tn.esprit.gamification.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
@@ -42,8 +43,8 @@ public class PlayerController {
 
     @Operation(summary = "Historique paginé de mes points")
     @GetMapping("/me/points-history")
-    public Page<PointTransactionDTO> pointsHistory(@RequestParam(defaultValue = "0") int page,
-                                                   @RequestParam(defaultValue = "20") int size) {
+    public Page<PointTransactionDTO> pointsHistory(@RequestParam(defaultValue = "0") @Min(0) int page,
+                                                   @RequestParam(defaultValue = "20") @Min(1) int size) {
         return playerService.pointsHistory(currentUser.get(), page, size);
     }
 

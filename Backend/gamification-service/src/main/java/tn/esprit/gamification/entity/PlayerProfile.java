@@ -31,6 +31,11 @@ public class PlayerProfile {
 
     private int totalPoints;
 
+    /** Verrou optimiste : deux mises à jour simultanées ne peuvent pas s'écraser. */
+    @Version
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long version;
+
     private int currentStreakDays;
 
     private LocalDateTime lastActivityAt;

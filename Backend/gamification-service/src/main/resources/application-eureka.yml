@@ -1,0 +1,7 @@
+# =====================================================================
+# Profil "eureka" : à combiner avec "local", dans cet ordre -> local,eureka
+# Réactive Eureka, que le profil "local" désactive.
+# =====================================================================
+eureka:
+  client:
+    enabled: true

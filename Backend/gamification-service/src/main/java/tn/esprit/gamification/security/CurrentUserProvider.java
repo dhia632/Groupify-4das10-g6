@@ -28,6 +28,9 @@ public class CurrentUserProvider {
         Set<String> roles = auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .collect(Collectors.toSet());
-        return new CurrentUser(jwt.getSubject(), name, roles);
+        // Numéro d'étudiant commun à tous les services (claim ajouté par Keycloak) ; sinon l'identifiant Keycloak
+        String etudiantId = jwt.getClaimAsString("etudiant_id");
+        String userId = (etudiantId == null || etudiantId.isBlank()) ? jwt.getSubject() : etudiantId;
+        return new CurrentUser(userId, name, roles);
     }
 }

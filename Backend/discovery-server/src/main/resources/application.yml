@@ -1,7 +1,7 @@
 # =====================================================================
 # Discovery Server (Eureka) de Groupify
 # Tableau de bord : http://localhost:8761
-# Les 6 microservices et l'API Gateway s'y enregistrent avec leur
+# Les microservices et l'API Gateway s'y enregistrent avec leur
 # spring.application.name ; la Gateway les appelle ensuite par lb://<nom>.
 # =====================================================================
 server:
@@ -39,7 +39,7 @@ management:
 info:
   app:
     name: Groupify Discovery Server
-    description: Registre Eureka des microservices Auth, Profiling, Course/Group, Gamification, Analytics et ML Clustering
+    description: Registre Eureka des microservices Auth, Profiling, Course/Group, Gamification, Analytics, Feedback, Notification et ML Clustering
 
 logging:
   level:

@@ -3,6 +3,7 @@ package tn.esprit.gamification.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +30,13 @@ public class TeamController {
         return teamService.getTeam(teamId, currentUser.get());
     }
 
+    @Operation(summary = "Importer un groupe depuis le Course / Group Service (appel synchrone OpenFeign ; 404 inconnu, 409 pas encore validé, 503 service arrêté)")
+    @PreAuthorize("hasAnyRole('TEACHER','ADMIN')")
+    @PostMapping("/teams/sync/{groupId}")
+    public TeamDTO sync(@PathVariable Long groupId) {
+        return teamService.syncFromGroup(groupId);
+    }
+
     @Operation(summary = "Modifier le nom et l'emblème de son équipe (409 si le nom est pris dans le module)")
     @PatchMapping("/teams/{teamId}/identity")
     public TeamDTO updateIdentity(@PathVariable Long teamId, @Valid @RequestBody TeamIdentityRequest request) {
@@ -50,8 +58,8 @@ public class TeamController {
     @Operation(summary = "Classement des équipes d'un module")
     @GetMapping("/courses/{courseId}/leaderboard")
     public List<LeaderboardEntryDTO> leaderboard(@PathVariable Long courseId,
-                                                 @RequestParam(defaultValue = "0") int page,
-                                                 @RequestParam(defaultValue = "20") int size) {
+                                                 @RequestParam(defaultValue = "0") @Min(0) int page,
+                                                 @RequestParam(defaultValue = "20") @Min(1) int size) {
         return teamService.leaderboard(courseId, page, size);
     }
 

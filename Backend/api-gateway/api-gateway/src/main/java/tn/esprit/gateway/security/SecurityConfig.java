@@ -31,6 +31,16 @@ public class SecurityConfig {
                         .pathMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
                                 "/webjars/**", "/docs/**").permitAll()
                         .pathMatchers("/actuator/gateway/**").hasRole("ADMIN")
+                        // 1er contrôle des rôles, par URL (le microservice refait le contrôle avec @PreAuthorize).
+                        // L'ordre compte : la première règle qui correspond s'applique.
+                        .pathMatchers(HttpMethod.POST, "/api/gamification/avatars/**").hasRole("ADMIN")
+                        .pathMatchers(HttpMethod.DELETE, "/api/gamification/avatars/**").hasRole("ADMIN")
+                        .pathMatchers(HttpMethod.POST, "/api/gamification/badges/**",
+                                "/api/gamification/players/*/badges/*",
+                                "/api/gamification/teams/sync/**").hasAnyRole("TEACHER", "ADMIN")
+                        .pathMatchers(HttpMethod.PUT, "/api/gamification/badges/**").hasAnyRole("TEACHER", "ADMIN")
+                        .pathMatchers(HttpMethod.DELETE, "/api/gamification/badges/**").hasAnyRole("TEACHER", "ADMIN")
+                        .pathMatchers("/api/gamification/dev/**").hasAnyRole("TEACHER", "ADMIN")
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt ->
                         jwt.jwtAuthenticationConverter(new KeycloakReactiveJwtConverter())))
