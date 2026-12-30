@@ -1,0 +1,122 @@
+# Copie, pour information, des routes de api-gateway/src/main/resources/application.yml
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            # Une seule liste de routes pour tous les profils : seules les adresses changent (voir "services" plus bas)
+
+            # ---------------------------------------------------------------- Auth
+            - id: auth-service
+              uri: ${services.auth}
+              predicates:
+                - Path=/api/auth/**, /api/users/**, /api/departments/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: authCB
+                    fallbackUri: forward:/fallback/auth-service
+
+            # ---------------------------------------------------------------- Profiling
+            - id: profiling-service
+              uri: ${services.profiling}
+              predicates:
+                - Path=/api/profiles/**, /api/imports/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: profilingCB
+                    fallbackUri: forward:/fallback/profiling-service
+
+            # ---------------------------------------------------------------- Course / Group
+            - id: course-group-service
+              uri: ${services.course-group}
+              predicates:
+                - Path=/api/modules/**, /api/classes/**, /api/courses/**, /api/projects/**, /api/groups/**, /api/deliverables/**, /api/grouping-requests/**, /api/projets/**, /api/demandes/**, /api/versions/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: courseGroupCB
+                    fallbackUri: forward:/fallback/course-group-service
+
+            - id: course-health
+              uri: ${services.course-group}
+              predicates:
+                - Path=/course-service/actuator/health
+              filters:
+                - StripPrefix=1
+
+            # ---------------------------------------------------------------- Gamification
+            - id: gamification-service
+              uri: ${services.gamification}
+              predicates:
+                - Path=/api/gamification/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: gamificationCB
+                    fallbackUri: forward:/fallback/gamification-service
+
+            # Documentation OpenAPI : /docs/gamification/v3/api-docs  ->  gamification-service/v3/api-docs
+            - id: gamification-docs
+              uri: ${services.gamification}
+              predicates:
+                - Path=/docs/gamification/**
+              filters:
+                - RewritePath=/docs/gamification/(?<path>.*), /$\{path}
+
+            # ---------------------------------------------------------------- Analytics
+            - id: analytics-service
+              uri: ${services.analytics}
+              predicates:
+                - Path=/api/analytics/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: analyticsCB
+                    fallbackUri: forward:/fallback/analytics-service
+
+            # ---------------------------------------------------------------- Feedback
+            - id: feedback-service
+              uri: ${services.feedback}
+              predicates:
+                - Path=/api/feedback/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: feedbackCB
+                    fallbackUri: forward:/fallback/feedback-service
+
+            # ---------------------------------------------------------------- Notification (commun)
+            - id: notification-service
+              uri: ${services.notification}
+              predicates:
+                - Path=/api/notifications/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: notificationCB
+                    fallbackUri: forward:/fallback/notification-service
+
+            # ---------------------------------------------------------------- ML Clustering (FastAPI)
+            - id: ml-clustering-engine
+              uri: ${services.clustering}
+              predicates:
+                - Path=/api/clustering/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: clusteringCB
+                    fallbackUri: forward:/fallback/ml-clustering-engine
+
+# Adresse de chaque microservice. "lb://<nom>" = nom demandé à Eureka (spring.application.name) + répartition de charge.
+services:
+  auth: lb://auth-service
+  profiling: lb://profiling-service
+  course-group: lb://course-group-service
+  gamification: lb://gamification-service
+  analytics: lb://analytics-service
+  feedback: lb://feedback-service
+  notification: lb://notification-service
+  clustering: lb://ml-clustering-engine

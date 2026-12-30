@@ -1,6 +1,6 @@
 # Discovery Server (Eureka) – Groupify
 
-Registre de services (**Service Discovery**) commun aux 6 microservices de Groupify et à l'API Gateway.
+Registre de services (**Service Discovery**) commun aux microservices de Groupify et à l'API Gateway.
 
 | | |
 |---|---|
@@ -38,10 +38,12 @@ Sans Eureka, chaque appel devrait connaître l'adresse exacte du service (`http:
 | `course-group-service` | 8083 | Spring Boot | `docs/clients/course-group-service.yml` |
 | `gamification-service` | 8084 | Spring Boot | `docs/clients/gamification-service.yml` |
 | `analytics-service` | 8085 | Spring Boot | `docs/clients/analytics-service.yml` |
+| `feedback-service` | 8087 | Spring Boot | `docs/clients/feedback-service.yml` |
+| `notification-service` | 8088 | Spring Boot | `docs/clients/notification-service.yml` |
 | `ml-clustering-engine` | 8000 | Python FastAPI | `docs/clients/ml-clustering-engine.py` |
 | `api-gateway` | 8080 | Spring Cloud Gateway | `docs/clients/api-gateway.yml` |
 
-Les routes de la Gateway vers les 6 services sont prêtes dans `docs/gateway-routes-6-microservices.yml`.
+Les routes de la Gateway sont dans `api-gateway` (copie : `docs/gateway-routes.yml`).
 
 ## 3. Lancer le serveur
 
@@ -92,14 +94,14 @@ Un profil `eureka` a été ajouté au Gamification Service et à l'API Gateway. 
 |---|---|---|
 | 1 | discovery-server | `mvn spring-boot:run` |
 | 2 | gamification-service | `mvn spring-boot:run "-Dspring-boot.run.profiles=local,eureka"` |
-| 3 | api-gateway | `mvn spring-boot:run "-Dspring-boot.run.profiles=local,eureka" "-Dspring-boot.run.arguments=--server.port=8090"` |
+| 3 | api-gateway | `mvn spring-boot:run "-Dspring-boot.run.profiles=local,eureka"` |
 
 Dans IntelliJ : *Run → Edit Configurations → Active profiles* : `local,eureka`.
 
 Vérifications :
 
 1. http://localhost:8761 → `GAMIFICATION-SERVICE` et `API-GATEWAY` sont **UP**.
-2. http://localhost:8090/api/gamification/... répond comme avant, mais la route est désormais `lb://gamification-service` : l'adresse vient d'Eureka.
+2. http://localhost:8080/api/gamification/... répond comme avant, mais la route est désormais `lb://gamification-service` : l'adresse vient d'Eureka.
 3. Arrêter le Gamification Service : après environ 30 s il disparaît d'Eureka, et la Gateway renvoie le fallback **503**.
 4. Bonus (répartition de charge) : lancer une 2ᵉ instance avec `--server.port=8094` : Eureka affiche 2 instances et la Gateway alterne entre elles.
 
@@ -110,19 +112,7 @@ docker build -t groupify/discovery-server .
 docker run -p 8761:8761 groupify/discovery-server
 ```
 
-Extrait pour le `docker-compose.yml` du groupe :
-
-```yaml
-  discovery-server:
-    build: ./Backend/discovery-server
-    ports: ["8761:8761"]
-
-  gamification-service:
-    environment:
-      EUREKA_URL: http://discovery-server:8761/eureka
-    depends_on:
-      - discovery-server
-```
+Tout le backend : `docker compose up --build -d` dans `Backend` (voir `GUIDE-DOCKER.md`).
 
 Si un service démarre avant Eureka, ce n'est pas grave : le client Eureka réessaie de s'enregistrer automatiquement.
 
