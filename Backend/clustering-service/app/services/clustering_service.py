@@ -98,6 +98,60 @@ class ClusteringResult:
     nombre_groupes: int
 
 
+@dataclass(frozen=True)
+class GroupeResume:
+    """Un groupe proposé, avec ses propres indicateurs."""
+
+    nom: str
+    etudiant_ids: List[str]
+    ecart_type_gpa: float
+    indice_diversite: float
+
+
+def resumer_groupes(resultat: "ClusteringResult") -> List[GroupeResume]:
+    """Résume chaque groupe : membres, écart-type des GPA et diversité des profils types."""
+    resumes: List[GroupeResume] = []
+    for numero in range(1, resultat.nombre_groupes + 1):
+        membres = [a for a in resultat.affectations if a.numero_groupe == numero]
+        if not membres:
+            continue
+        clusters = {a.numero_cluster for a in membres}
+        resumes.append(
+            GroupeResume(
+                nom=f"Groupe {numero}",
+                etudiant_ids=[a.student_id for a in membres],
+                ecart_type_gpa=round(float(np.std([a.gpa for a in membres])), 4),
+                indice_diversite=round(len(clusters) / min(len(resultat.clusters), len(membres)), 4),
+            )
+        )
+    return resumes
+
+
+def choisir_nombre_groupes(
+    n_etudiants: int,
+    nombre_groupes: Optional[int],
+    taille_min: Optional[int],
+    taille_max: Optional[int],
+) -> Optional[int]:
+    """Respecte les tailles du projet. None = le moteur choisit lui-même (aucune contrainte)."""
+    if taille_min is None and taille_max is None:
+        return nombre_groupes
+
+    def convient(k: int) -> bool:
+        plus_petit, plus_grand = n_etudiants // k, -(-n_etudiants // k)
+        return plus_petit >= (taille_min or 1) and plus_grand <= (taille_max or n_etudiants)
+
+    candidats = [nombre_groupes] if nombre_groupes is not None else range(1, n_etudiants + 1)
+    for k in candidats:
+        if convient(k):
+            return k
+    demande = f"{nombre_groupes} groupe(s)" if nombre_groupes is not None else "des groupes"
+    raise RequeteInvalide(
+        f"Impossible de former {demande} avec {n_etudiants} étudiants "
+        f"en respectant tailleMin={taille_min} et tailleMax={taille_max}."
+    )
+
+
 def _normaliser_poids(criteres: Optional[Sequence[CritereConfig]]) -> Dict[str, float]:
     """Valide et transforme la liste de critères en poids par attribut réel."""
     if not criteres:

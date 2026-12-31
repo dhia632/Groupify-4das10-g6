@@ -2,6 +2,7 @@ package tn.esprit.profiling.producer;
 
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.stereotype.Service;
+import tn.esprit.profiling.config.RabbitMQConfig;
 
 @Service
 public class ProfileProducer {
@@ -13,7 +14,7 @@ public class ProfileProducer {
     }
 
     public void envoyerNotification(String message) {
-        rabbitTemplate.convertAndSend("profileQueue", message);
+        rabbitTemplate.convertAndSend(RabbitMQConfig.EXCHANGE, "", message);
         System.out.println("Notification envoyée à RabbitMQ : " + message);
     }
 }

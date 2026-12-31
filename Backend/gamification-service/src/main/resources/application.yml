@@ -145,6 +145,8 @@ gamification:
     dead-letter-queue: gamification.dlq
     groups-exchange: groupes.publies          # exchange fanout du Course / Group Service
     groups-queue: gamification.groupes.queue
+    profiles-exchange: profils.crees          # exchange fanout du Profiling Service
+    profiles-queue: gamification.profils.queue
     publish-enabled: true
   rules:
     contribution-points: 5

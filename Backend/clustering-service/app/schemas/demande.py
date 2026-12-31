@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Annotated, Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -12,6 +12,26 @@ class CamelModel(BaseModel):
         populate_by_name=True,
         from_attributes=True,
     )
+
+
+def normaliser_ids_etudiants(v: Any) -> Any:
+    """Accepte 3001 ou "3001" (Long côté Course, String côté Profiling) et retire les doublons."""
+    if not isinstance(v, (list, tuple)):
+        raise ValueError("etudiantIds doit être une liste")
+    ids = {}
+    for brut in v:
+        if isinstance(brut, bool) or not isinstance(brut, (int, str)):
+            raise ValueError("Chaque identifiant étudiant doit être un entier ou un texte")
+        ident = str(brut).strip()
+        if not ident or len(ident) > 100:
+            raise ValueError("Identifiant étudiant vide ou trop long")
+        ids[ident] = None
+    if len(ids) < 2:
+        raise ValueError("Au moins 2 étudiants différents sont nécessaires pour former des groupes")
+    return list(ids)
+
+
+IdsEtudiants = Annotated[List[str], BeforeValidator(normaliser_ids_etudiants)]
 
 
 class CritereCreate(CamelModel):
@@ -42,6 +62,7 @@ class DemandeCreate(CamelModel):
     taille_groupe: Optional[int] = Field(None, ge=1, description="Taille cible d'un groupe (optionnel si nombreGroupes est fourni)", examples=[4])
     graine_aleatoire: int = Field(42, ge=0, description="Graine aléatoire pour la reproductibilité", examples=[42])
     criteres: List[CritereCreate] = Field(default_factory=list, description="Liste des critères pondérés utilisés par le clustering")
+    etudiant_ids: Optional[IdsEtudiants] = Field(None, description="Limite le regroupement à ces étudiants (absent = tous les profils)", examples=[["3001", "3002", "3003"]])
 
     @field_validator("algorithme", mode="before")
     @classmethod
@@ -79,3 +100,4 @@ class DemandeOut(CamelModel):
     etat: str
     date_creation: Optional[datetime]
     criteres: List[CritereOut] = []
+    etudiant_ids: Optional[List[str]] = Field(None, description="Étudiants demandés (null = tous les profils)")

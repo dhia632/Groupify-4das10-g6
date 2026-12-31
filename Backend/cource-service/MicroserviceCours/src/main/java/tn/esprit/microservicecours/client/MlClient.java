@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import tn.esprit.microservicecours.dto.ClusteringRequest;
 import tn.esprit.microservicecours.dto.ClusteringResponse;
 
-@FeignClient(name = "ml-clustering-service")
+@FeignClient(name = "ml-clustering-engine")
 public interface MlClient {
     @PostMapping("/api/clustering")
     ClusteringResponse cluster(@RequestBody ClusteringRequest request);

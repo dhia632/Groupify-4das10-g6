@@ -44,6 +44,25 @@ class DemandeGroupement(Base):
     groupes = relationship("GroupeCree", back_populates="demande", cascade="all, delete-orphan")
     qualites = relationship("QualiteGroupement", back_populates="demande", cascade="all, delete-orphan")
     modifications = relationship("HistoriqueModification", back_populates="demande", cascade="all, delete-orphan")
+    etudiants_demandes = relationship(
+        "EtudiantDemande", back_populates="demande", cascade="all, delete-orphan", order_by="EtudiantDemande.id"
+    )
+
+    @property
+    def etudiant_ids(self):
+        """Étudiants demandés, ou None si la demande concerne tous les profils."""
+        return [e.id_etudiant for e in self.etudiants_demandes] or None
+
+
+class EtudiantDemande(Base):
+    """Étudiant à regrouper (ex : ceux d'une classe). Aucune ligne = tous les profils."""
+    __tablename__ = "etudiants_demandes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    id_etudiant = Column(String(100), nullable=False)   # réf. Profiling Service
+    demande_id = Column(Integer, ForeignKey("demandes_groupement.id"), nullable=False, index=True)
+
+    demande = relationship("DemandeGroupement", back_populates="etudiants_demandes")
 
 
 class CritereGroupement(Base):
@@ -142,3 +161,16 @@ class EvenementTraite(Base):
     event_id = Column(String(100), primary_key=True)
     event_type = Column(String(100), nullable=False)
     processed_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class EvenementAPublier(Base):
+    """Boîte d'envoi : événement enregistré avec les groupes, puis publié sur RabbitMQ."""
+    __tablename__ = "evenements_a_publier"
+
+    event_id = Column(String(100), primary_key=True)
+    routing_key = Column(String(200), nullable=False)
+    payload = Column(JSONB, nullable=False)
+    date_creation = Column(DateTime, default=utcnow_naive, nullable=False)
+    date_publication = Column(DateTime, index=True)     # vide = pas encore confirmé par RabbitMQ
+    tentatives = Column(Integer, default=0, nullable=False)
+    derniere_erreur = Column(Text)

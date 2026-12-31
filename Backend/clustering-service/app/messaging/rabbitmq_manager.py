@@ -35,6 +35,13 @@ class RabbitMQManager:
             and config.RABBITMQ_ROUTING_KEY_VALIDATED
         )
 
+    def can_publish_created(self) -> bool:
+        return bool(
+            config.RABBITMQ_URL
+            and config.RABBITMQ_EXCHANGE
+            and config.RABBITMQ_ROUTING_KEY_CREATED
+        )
+
     def can_consume(self) -> bool:
         return bool(
             config.RABBITMQ_CONSUMER_ENABLED
@@ -55,9 +62,11 @@ class RabbitMQManager:
         """Retourne l'état destiné à /health : not_configured | UP | DOWN."""
         if not self.is_url_configured():
             return "not_configured"
-        if self._connection is not None and not self._connection.is_closed:
-            return "UP"
-        return "DOWN"
+        if self._connection is None or self._connection.is_closed:
+            return "DOWN"
+        # La connexion robuste reste « ouverte » pendant une panne : on regarde si elle est établie.
+        etablie = getattr(self._connection, "connected", None)
+        return "DOWN" if isinstance(etablie, asyncio.Event) and not etablie.is_set() else "UP"
 
     @property
     def channel(self) -> Optional[aio_pika.abc.AbstractChannel]:
@@ -99,6 +108,34 @@ class RabbitMQManager:
             self._exchange = None
             return False
 
+    async def publish_confirmed(self, routing_key: str, payload: Dict[str, Any]) -> Optional[str]:
+        """Publie et attend la confirmation de RabbitMQ. Retourne None si confirmé, sinon la raison."""
+        if self._exchange is None:
+            await self.connect()
+            if self._exchange is None:
+                return "RabbitMQ indisponible"
+
+        message = aio_pika.Message(
+            body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            content_type="application/json",
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            message_id=str(payload["eventId"]),
+            type=str(payload["eventType"]),
+        )
+        try:
+            # Sans délai, l'envoi attendrait indéfiniment le retour de RabbitMQ.
+            confirmation = await asyncio.wait_for(
+                self._exchange.publish(message, routing_key=routing_key, mandatory=True),
+                timeout=config.RABBITMQ_PUBLISH_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            return "Pas de confirmation de RabbitMQ dans le délai"
+        except Exception as exc:
+            return f"{type(exc).__name__} : {exc}"
+        if hasattr(confirmation, "body"):  # message retourné par RabbitMQ : il n'a pas été livré
+            return f"Aucune file n'est liée à la clé '{routing_key}'"
+        return None
+
     async def publish_event(self, routing_key: str, payload: Dict[str, Any]) -> bool:
         """Publie un événement JSON persistant si RabbitMQ et le contrat sont configurés."""
         if not config.RABBITMQ_URL or not config.RABBITMQ_EXCHANGE or not routing_key:
@@ -121,7 +158,10 @@ class RabbitMQManager:
             type=str(payload.get("eventType", routing_key)),
         )
         try:
-            await self._exchange.publish(message, routing_key=routing_key)
+            await asyncio.wait_for(
+                self._exchange.publish(message, routing_key=routing_key),
+                timeout=config.RABBITMQ_PUBLISH_TIMEOUT,
+            )
             logger.info(
                 "Événement RabbitMQ publié (routing_key=%s, eventId=%s)",
                 routing_key,

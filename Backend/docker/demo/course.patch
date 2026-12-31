@@ -1,0 +1,548 @@
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/client/MlClient.java course/src/main/java/tn/esprit/microservicecours/client/MlClient.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/client/MlClient.java	2026-12-30 18:55:12.632925000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/client/MlClient.java	2026-12-31 00:19:26.884447400 +0100
+@@ -6,7 +6,7 @@
+ import tn.esprit.microservicecours.dto.ClusteringRequest;
+ import tn.esprit.microservicecours.dto.ClusteringResponse;
+ 
+-@FeignClient(name = "ml-clustering-service")
++@FeignClient(name = "ml-clustering-engine")
+ public interface MlClient {
+     @PostMapping("/api/clustering")
+     ClusteringResponse cluster(@RequestBody ClusteringRequest request);
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/client/ProfilingClient.java course/src/main/java/tn/esprit/microservicecours/client/ProfilingClient.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/client/ProfilingClient.java	2026-12-30 18:55:12.632925000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/client/ProfilingClient.java	2026-12-31 00:19:26.884447400 +0100
+@@ -3,11 +3,11 @@
+ import org.springframework.cloud.openfeign.FeignClient;
+ import org.springframework.web.bind.annotation.GetMapping;
+ import org.springframework.web.bind.annotation.RequestParam;
+-import tn.esprit.microservicecours.dto.ProfilDto;
+-import java.util.List;
++import tn.esprit.microservicecours.dto.PageEtudiants;
+ 
+ @FeignClient(name = "profiling-service")
+ public interface ProfilingClient {
+     @GetMapping("/api/profiles")
+-    List<ProfilDto> findByClasse(@RequestParam("classeId") Long classeId);
++    PageEtudiants findByClasse(@RequestParam("classId") Long classeId, @RequestParam("page") int page,
++                               @RequestParam("size") int size, @RequestParam("sort") String sort);
+ }
+\ No newline at end of file
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/config/RabbitMQConfig.java course/src/main/java/tn/esprit/microservicecours/config/RabbitMQConfig.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/config/RabbitMQConfig.java	2026-12-30 18:55:12.632925000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/config/RabbitMQConfig.java	2026-12-31 00:19:26.898233900 +0100
+@@ -1,6 +1,11 @@
+ package tn.esprit.microservicecours.config;
+ 
++import org.springframework.amqp.core.Binding;
++import org.springframework.amqp.core.BindingBuilder;
++import org.springframework.amqp.core.DirectExchange;
+ import org.springframework.amqp.core.FanoutExchange;
++import org.springframework.amqp.core.Queue;
++import org.springframework.amqp.core.QueueBuilder;
+ import org.springframework.amqp.core.TopicExchange;
+ import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
+ import org.springframework.amqp.support.converter.MessageConverter;
+@@ -22,6 +27,40 @@
+         return new TopicExchange(PLATFORM_EXCHANGE);
+     }
+ 
++    // ---- "groups.created" publié par ML Clustering, avec la même DLQ que Gamification (exchange platform.events.dlx)
++    public static final String GROUPS_CREATED = "groups.created";
++    public static final String GROUPS_CREATED_QUEUE = "course-group.groups-created.queue";
++    public static final String DEAD_LETTER_EXCHANGE = "platform.events.dlx";
++    public static final String DEAD_LETTER_QUEUE = "course-group.dlq";
++
++    @Bean
++    public DirectExchange deadLetterExchange() {
++        return new DirectExchange(DEAD_LETTER_EXCHANGE);
++    }
++
++    @Bean
++    public Queue groupsCreatedQueue() {
++        return QueueBuilder.durable(GROUPS_CREATED_QUEUE)
++                .deadLetterExchange(DEAD_LETTER_EXCHANGE)
++                .deadLetterRoutingKey(DEAD_LETTER_QUEUE)
++                .build();
++    }
++
++    @Bean
++    public Queue courseGroupDeadLetterQueue() {
++        return QueueBuilder.durable(DEAD_LETTER_QUEUE).build();
++    }
++
++    @Bean
++    public Binding groupsCreatedBinding(TopicExchange platformExchange, Queue groupsCreatedQueue) {
++        return BindingBuilder.bind(groupsCreatedQueue).to(platformExchange).with(GROUPS_CREATED);
++    }
++
++    @Bean
++    public Binding courseGroupDeadLetterBinding(DirectExchange deadLetterExchange, Queue courseGroupDeadLetterQueue) {
++        return BindingBuilder.bind(courseGroupDeadLetterQueue).to(deadLetterExchange).with(DEAD_LETTER_QUEUE);
++    }
++
+     @Bean
+     public MessageConverter jsonMessageConverter() {
+         return new JacksonJsonMessageConverter();
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/consumer/GroupesCreesConsumer.java course/src/main/java/tn/esprit/microservicecours/consumer/GroupesCreesConsumer.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/consumer/GroupesCreesConsumer.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/consumer/GroupesCreesConsumer.java	2026-12-31 00:19:26.896304500 +0100
+@@ -0,0 +1,36 @@
++package tn.esprit.microservicecours.consumer;
++
++import lombok.RequiredArgsConstructor;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.amqp.rabbit.annotation.RabbitListener;
++import org.springframework.stereotype.Component;
++import tn.esprit.microservicecours.config.RabbitMQConfig;
++import tn.esprit.microservicecours.event.GroupesCreesMessage;
++import tn.esprit.microservicecours.service.GroupesProposesService;
++
++/**
++ * Reçoit "groups.created" (ML Clustering). L'ACK part seulement si la méthode se termine sans erreur ;
++ * sinon Spring réessaie, puis le message part dans la DLQ (réglages dans application.properties).
++ */
++@Component
++@RequiredArgsConstructor
++public class GroupesCreesConsumer {
++    private static final Logger log = LoggerFactory.getLogger(GroupesCreesConsumer.class);
++
++    private final GroupesProposesService service;
++
++    @RabbitListener(queues = RabbitMQConfig.GROUPS_CREATED_QUEUE)
++    public void onGroupesCrees(GroupesCreesMessage message) {
++        if (message.eventId() == null || message.payload() == null || message.payload().groups() == null) {
++            throw new IllegalArgumentException("Evenement groups.created incomplet");
++        }
++        if (message.payload().groupingRequestId() == null) {
++            log.info("groups.created {} ignore : demande non creee par Course", message.eventId());
++            return;
++        }
++        String resultat = service.traiter(message);
++        log.info("groups.created {} demande={} : {}", message.eventId(),
++                message.payload().groupingRequestId(), resultat);
++    }
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/controller/ProjetController.java course/src/main/java/tn/esprit/microservicecours/controller/ProjetController.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/controller/ProjetController.java	2026-12-30 18:55:12.637548200 +0100
++++ course/src/main/java/tn/esprit/microservicecours/controller/ProjetController.java	2026-12-31 00:19:26.898741900 +0100
+@@ -6,13 +6,11 @@
+ import jakarta.validation.Valid;
+ import lombok.RequiredArgsConstructor;
+ import org.springframework.http.HttpStatus;
+-import org.springframework.transaction.annotation.Transactional;
+ import org.springframework.web.bind.annotation.*;
+ import java.time.LocalDateTime;
+ import java.util.List;
+ import org.springframework.beans.factory.annotation.Value;
+-import tn.esprit.microservicecours.client.*;
+-import tn.esprit.microservicecours.dto.*;
++import tn.esprit.microservicecours.service.ConstitutionService;
+ import tn.esprit.microservicecours.service.ProjetService;
+ @RestController
+ @RequestMapping("/api/projects")
+@@ -22,11 +20,7 @@
+ 
+     private final ProjetService service;
+     private final DemandeConstitutionRepository demandes;
+-    private final VersionGroupesRepository versions;
+-    private final GroupeRepository groupes;
+-    private final AffectationRepository affectations;
+-    private final ProfilingClient profilingClient;
+-    private final MlClient mlClient;
++    private final ConstitutionService constitution;
+ 
+     @Value("${app.clustering.enabled:false}")
+     private boolean clusteringEnabled;
+@@ -62,32 +56,14 @@
+     // Lancer une constitution : {"nombreGroupes":4,"poidsCriteres":"{\"gpa\":0.5}"}
+     @PostMapping("/{id}/grouping-requests")
+     @ResponseStatus(HttpStatus.ACCEPTED)
+-    @Transactional
+     public DemandeConstitution requestGrouping(@PathVariable Long id, @Valid @RequestBody DemandeConstitution demande) {
+         Projet projet = service.get(id);
+         demande.setId(null);
+         demande.setProjet(projet);
+         demande.setDateDemande(LocalDateTime.now());
+         demande.setStatut("EN_ATTENTE");
+-        demandes.save(demande);
+-
+-        if (!clusteringEnabled) return demande;   // services des collègues pas encore prêts
+-
+-        List<ProfilDto> profils = profilingClient.findByClasse(projet.getClasse().getId());
+-        ClusteringResponse res = mlClient.cluster(new ClusteringRequest(demande.getNombreGroupes(),
+-                projet.getTailleMin(), projet.getTailleMax(), demande.getPoidsCriteres(), profils));
+-
+-        VersionGroupes v = versions.save(
+-                new VersionGroupes(null, 1, LocalDateTime.now(), "ALGORITHME", false, demande));
+-        for (GroupeProposeDto g : res.groupes()) {
+-            Groupe groupe = groupes.save(
+-                    new Groupe(null, g.nom(), "PROPOSE", g.ecartTypeGpa(), g.indiceDiversite(), v));
+-            for (Long etudiantId : g.etudiantIds()) {
+-                affectations.save(new Affectation(null, etudiantId, "ALGORITHME", LocalDateTime.now(), groupe));
+-            }
+-        }
+-        demande.setStatut("PROPOSEE");
+-        return demandes.save(demande);
++        if (!clusteringEnabled) return demandes.save(demande);   // services des collègues pas encore prêts
++        return constitution.lancer(demande);
+     }
+ 
+     @GetMapping("/{id}/grouping-requests")
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/dto/ClusteringRequest.java course/src/main/java/tn/esprit/microservicecours/dto/ClusteringRequest.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/dto/ClusteringRequest.java	2026-12-30 18:55:12.637548200 +0100
++++ course/src/main/java/tn/esprit/microservicecours/dto/ClusteringRequest.java	2026-12-31 00:19:26.889609800 +0100
+@@ -1,4 +1,6 @@
+ package tn.esprit.microservicecours.dto;
+ import java.util.List;
+-public record ClusteringRequest(Integer nombreGroupes, Integer tailleMin, Integer tailleMax,
+-                                String poidsCriteres, List<ProfilDto> profils) {}
+\ No newline at end of file
++/** Corps de POST /api/clustering : ML reçoit les identifiants et lit lui-même les profils. */
++public record ClusteringRequest(Long idCours, Integer idEnseignant, Long demandeId, Integer nombreGroupes,
++                                Integer tailleMin, Integer tailleMax, String poidsCriteres,
++                                List<Long> etudiantIds) {}
+\ No newline at end of file
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/dto/PageEtudiants.java course/src/main/java/tn/esprit/microservicecours/dto/PageEtudiants.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/dto/PageEtudiants.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/dto/PageEtudiants.java	2026-12-31 00:19:26.884447400 +0100
+@@ -0,0 +1,8 @@
++package tn.esprit.microservicecours.dto;
++
++import java.util.List;
++
++/** Page renvoyée par Profiling : GET /api/profiles?classId= (seuls les champs utiles). */
++public record PageEtudiants(List<Etudiant> content, int totalPages) {
++    public record Etudiant(String studentId, Long classId) {}
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/entity/DemandeConstitution.java course/src/main/java/tn/esprit/microservicecours/entity/DemandeConstitution.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/entity/DemandeConstitution.java	2026-12-30 18:55:12.647572300 +0100
++++ course/src/main/java/tn/esprit/microservicecours/entity/DemandeConstitution.java	2026-12-31 00:19:26.889609800 +0100
+@@ -14,6 +14,7 @@
+ 
+     private LocalDateTime dateDemande;
+     private Integer nombreGroupes;
++    private Integer idEnseignant;   // demandé par ML Clustering
+ 
+     @Column(columnDefinition = "TEXT")
+     private String poidsCriteres;   // JSON stocke en texte
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/entity/EvenementTraite.java course/src/main/java/tn/esprit/microservicecours/entity/EvenementTraite.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/entity/EvenementTraite.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/entity/EvenementTraite.java	2026-12-31 00:19:26.896304500 +0100
+@@ -0,0 +1,22 @@
++package tn.esprit.microservicecours.entity;
++
++import jakarta.persistence.Column;
++import jakarta.persistence.Entity;
++import jakarta.persistence.Id;
++import lombok.AllArgsConstructor;
++import lombok.Getter;
++import lombok.NoArgsConstructor;
++import lombok.Setter;
++
++import java.time.LocalDateTime;
++
++/** Événements RabbitMQ déjà traités : un message reçu deux fois est ignoré. */
++@Entity
++@Getter @Setter @NoArgsConstructor @AllArgsConstructor
++public class EvenementTraite {
++    @Id
++    @Column(length = 100)
++    private String eventId;
++    private String eventType;
++    private LocalDateTime dateTraitement;
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/event/GroupesCreesMessage.java course/src/main/java/tn/esprit/microservicecours/event/GroupesCreesMessage.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/event/GroupesCreesMessage.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/event/GroupesCreesMessage.java	2026-12-31 00:19:26.895753400 +0100
+@@ -0,0 +1,22 @@
++package tn.esprit.microservicecours.event;
++
++import tn.esprit.microservicecours.dto.GroupeProposeDto;
++
++import java.time.Instant;
++import java.util.List;
++
++/** Événement "groups.created" publié par ML Clustering sur "platform.events" (même enveloppe que PlatformEvent). */
++public record GroupesCreesMessage(String eventId, String eventType, Instant occurredAt, Payload payload) {
++
++    /** groupingRequestId = numéro de la demande côté Course ; vide si la demande vient d'ailleurs. */
++    public record Payload(Long groupingRequestId, Long clusteringRequestId, Long courseId, List<Group> groups) {
++        public List<GroupeProposeDto> versDto() {
++            return groups.stream()
++                    .map(g -> new GroupeProposeDto(g.defaultName(), g.gpaStdDev(), g.diversityIndex(),
++                            g.memberIds().stream().map(Long::valueOf).toList()))
++                    .toList();
++        }
++    }
++
++    public record Group(String defaultName, List<String> memberIds, Double gpaStdDev, Double diversityIndex) {}
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/exception/FeignErrorHandler.java course/src/main/java/tn/esprit/microservicecours/exception/FeignErrorHandler.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/exception/FeignErrorHandler.java	2026-12-30 18:55:12.652651200 +0100
++++ course/src/main/java/tn/esprit/microservicecours/exception/FeignErrorHandler.java	2026-12-31 00:19:26.899817000 +0100
+@@ -2,6 +2,7 @@
+ 
+ import feign.FeignException;
+ import feign.codec.DecodeException;
++import org.springframework.http.MediaType;
+ import org.springframework.http.ResponseEntity;
+ import org.springframework.web.bind.annotation.ExceptionHandler;
+ import org.springframework.web.bind.annotation.RestControllerAdvice;
+@@ -9,8 +10,23 @@
+ @RestControllerAdvice
+ public class FeignErrorHandler {
+     @ExceptionHandler(FeignException.NotFound.class)
+-    public ResponseEntity<String> notFound() {
+-        return ResponseEntity.status(404).body("Ressource distante introuvable");
++    public ResponseEntity<String> notFound(FeignException.NotFound e) {
++        return relayer(e, "Ressource distante introuvable");
++    }
++
++    // Exemple : tailles de groupe impossibles, critere inconnu de ML
++    @ExceptionHandler(FeignException.BadRequest.class)
++    public ResponseEntity<String> badRequest(FeignException.BadRequest e) {
++        return relayer(e, "Demande refusee par le service distant");
++    }
++
++    // Garde l'explication du service distant (exemple : quel etudiant est inconnu)
++    private static ResponseEntity<String> relayer(FeignException e, String parDefaut) {
++        String corps = e.contentUTF8();
++        if (corps == null || corps.isBlank()) {
++            return ResponseEntity.status(e.status()).body(parDefaut);
++        }
++        return ResponseEntity.status(e.status()).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(corps);
+     }
+     @ExceptionHandler(DecodeException.class)
+     public ResponseEntity<String> badResponse() {
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/notification.java course/src/main/java/tn/esprit/microservicecours/notification.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/notification.java	2026-12-30 18:55:12.652651200 +0100
++++ course/src/main/java/tn/esprit/microservicecours/notification.java	2026-12-31 01:06:13.535043200 +0100
+@@ -3,6 +3,7 @@
+ import io.swagger.v3.oas.models.OpenAPI;
+ import io.swagger.v3.oas.models.info.Info;
+ import io.swagger.v3.oas.models.servers.Server;
++import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
+ import io.swagger.v3.oas.models.Components;
+@@ -14,7 +15,7 @@
+ public class notification {
+ 
+     @Bean
+-    public OpenAPI courseOpenAPI() {
++    public OpenAPI courseOpenAPI(@Value("${GATEWAY_PUBLIC_URL:http://localhost:8080}") String gatewayUrl) {
+         return new OpenAPI()
+                 .info(new Info()
+                         .title("Course / Group Service")
+@@ -22,7 +23,7 @@
+                         .description("Bienvenue sur l'API du Course / Group Service. "
+                                 + "Gestion des modules, classes, projets et groupes d'apprentissage."))
+                 .servers(List.of(new Server()
+-                        .url("http://localhost:8080")
++                        .url(gatewayUrl)
+                         .description("API Gateway")))
+                 .components(new Components().addSecuritySchemes("bearer",
+                         new SecurityScheme().type(SecurityScheme.Type.HTTP)
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/repository/EvenementTraiteRepository.java course/src/main/java/tn/esprit/microservicecours/repository/EvenementTraiteRepository.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/repository/EvenementTraiteRepository.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/repository/EvenementTraiteRepository.java	2026-12-31 00:19:26.896304500 +0100
+@@ -0,0 +1,7 @@
++package tn.esprit.microservicecours.repository;
++
++import org.springframework.data.jpa.repository.JpaRepository;
++import tn.esprit.microservicecours.entity.EvenementTraite;
++
++public interface EvenementTraiteRepository extends JpaRepository<EvenementTraite, String> {
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/service/ConstitutionService.java course/src/main/java/tn/esprit/microservicecours/service/ConstitutionService.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/service/ConstitutionService.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/service/ConstitutionService.java	2026-12-31 00:19:26.889609800 +0100
+@@ -0,0 +1,90 @@
++package tn.esprit.microservicecours.service;
++
++import feign.FeignException;
++import lombok.RequiredArgsConstructor;
++import org.springframework.http.HttpStatus;
++import org.springframework.stereotype.Service;
++import org.springframework.web.server.ResponseStatusException;
++import tn.esprit.microservicecours.client.MlClient;
++import tn.esprit.microservicecours.client.ProfilingClient;
++import tn.esprit.microservicecours.dto.ClusteringRequest;
++import tn.esprit.microservicecours.dto.ClusteringResponse;
++import tn.esprit.microservicecours.dto.PageEtudiants;
++import tn.esprit.microservicecours.entity.DemandeConstitution;
++import tn.esprit.microservicecours.entity.Projet;
++import tn.esprit.microservicecours.repository.DemandeConstitutionRepository;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Course -> Profiling (étudiants de la classe) -> ML (groupes), avec OpenFeign.
++ * Pas de @Transactional ici : la demande doit être en base AVANT l'appel à ML, car l'événement
++ * "groups.created" peut arriver avant la réponse HTTP.
++ */
++@Service
++@RequiredArgsConstructor
++public class ConstitutionService {
++    private static final int TAILLE_PAGE = 100;
++
++    private final DemandeConstitutionRepository demandes;
++    private final ProfilingClient profilingClient;
++    private final MlClient mlClient;
++    private final GroupesProposesService groupesProposes;
++
++    public DemandeConstitution lancer(DemandeConstitution demande) {
++        if (demande.getIdEnseignant() == null) {
++            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idEnseignant est obligatoire");
++        }
++        Projet projet = demande.getProjet();
++        List<Long> etudiantIds = etudiantsDeLaClasse(projet.getClasse().getId());
++        if (etudiantIds.size() < 2) {
++            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
++                    "Il faut au moins 2 etudiants dans la classe (trouves : " + etudiantIds.size() + ")");
++        }
++
++        demandes.save(demande);
++        ClusteringResponse reponse;
++        try {
++            reponse = mlClient.cluster(new ClusteringRequest(projet.getModule().getId(), demande.getIdEnseignant(),
++                    demande.getId(), demande.getNombreGroupes(), projet.getTailleMin(), projet.getTailleMax(),
++                    demande.getPoidsCriteres(), etudiantIds));
++        } catch (FeignException e) {
++            // Refus clair (4xx, 5xx) : aucun groupe chez ML, on ne garde pas la demande.
++            // Réponse perdue (délai dépassé) : la demande reste EN_ATTENTE et l'événement la complétera.
++            if (e.status() >= 400) {
++                demandes.delete(demande);
++            }
++            throw e;
++        }
++        groupesProposes.enregistrer(demande.getId(), reponse.groupes());
++        return demandes.findById(demande.getId()).orElseThrow();
++    }
++
++    private List<Long> etudiantsDeLaClasse(Long classeId) {
++        List<Long> ids = new ArrayList<>();
++        int page = 0;
++        PageEtudiants resultat;
++        do {
++            resultat = profilingClient.findByClasse(classeId, page++, TAILLE_PAGE, "id");
++            for (PageEtudiants.Etudiant etudiant : resultat.content()) {
++                // Une ancienne version de Profiling ignore le filtre et renvoie tout le monde
++                if (!classeId.equals(etudiant.classId())) {
++                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
++                            "Profiling n'a pas filtre les etudiants par classe");
++                }
++                ids.add(numero(etudiant.studentId()));
++            }
++        } while (page < resultat.totalPages());
++        return ids;
++    }
++
++    private static Long numero(String studentId) {
++        try {
++            return Long.valueOf(studentId);
++        } catch (NumberFormatException e) {
++            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
++                    "Identifiant etudiant non numerique dans Profiling : " + studentId);
++        }
++    }
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/service/GroupesProposesService.java course/src/main/java/tn/esprit/microservicecours/service/GroupesProposesService.java
+--- ../cource-service/MicroserviceCours/src/main/java/tn/esprit/microservicecours/service/GroupesProposesService.java	1970-01-01 01:00:00.000000000 +0100
++++ course/src/main/java/tn/esprit/microservicecours/service/GroupesProposesService.java	2026-12-31 00:19:26.889609800 +0100
+@@ -0,0 +1,67 @@
++package tn.esprit.microservicecours.service;
++
++import jakarta.persistence.EntityManager;
++import jakarta.persistence.LockModeType;
++import lombok.RequiredArgsConstructor;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import tn.esprit.microservicecours.dto.GroupeProposeDto;
++import tn.esprit.microservicecours.entity.Affectation;
++import tn.esprit.microservicecours.entity.DemandeConstitution;
++import tn.esprit.microservicecours.entity.EvenementTraite;
++import tn.esprit.microservicecours.entity.Groupe;
++import tn.esprit.microservicecours.entity.VersionGroupes;
++import tn.esprit.microservicecours.event.GroupesCreesMessage;
++import tn.esprit.microservicecours.repository.AffectationRepository;
++import tn.esprit.microservicecours.repository.DemandeConstitutionRepository;
++import tn.esprit.microservicecours.repository.EvenementTraiteRepository;
++import tn.esprit.microservicecours.repository.GroupeRepository;
++import tn.esprit.microservicecours.repository.VersionGroupesRepository;
++
++import java.time.LocalDateTime;
++import java.util.List;
++
++/** Enregistre les groupes de ML une seule fois, qu'ils arrivent par HTTP ou par RabbitMQ. */
++@Service
++@RequiredArgsConstructor
++@Transactional
++public class GroupesProposesService {
++    private final DemandeConstitutionRepository demandes;
++    private final VersionGroupesRepository versions;
++    private final GroupeRepository groupes;
++    private final AffectationRepository affectations;
++    private final EvenementTraiteRepository evenements;
++    private final EntityManager entityManager;
++
++    /** @return false si les groupes de cette demande sont déjà enregistrés. */
++    public boolean enregistrer(Long demandeId, List<GroupeProposeDto> proposes) {
++        DemandeConstitution demande = demandes.findById(demandeId)
++                .orElseThrow(() -> new IllegalStateException("Demande inconnue : " + demandeId));
++        // Verrou : la réponse HTTP et l'événement peuvent arriver en même temps
++        entityManager.refresh(demande, LockModeType.PESSIMISTIC_WRITE);
++        if (!"EN_ATTENTE".equals(demande.getStatut())) {
++            return false;
++        }
++        VersionGroupes version = versions.save(
++                new VersionGroupes(null, 1, LocalDateTime.now(), "ALGORITHME", false, demande));
++        for (GroupeProposeDto g : proposes) {
++            Groupe groupe = groupes.save(
++                    new Groupe(null, g.nom(), "PROPOSE", g.ecartTypeGpa(), g.indiceDiversite(), version));
++            for (Long etudiantId : g.etudiantIds()) {
++                affectations.save(new Affectation(null, etudiantId, "ALGORITHME", LocalDateTime.now(), groupe));
++            }
++        }
++        demande.setStatut("PROPOSEE");
++        return true;
++    }
++
++    /** Traitement idempotent : l'eventId et les groupes sont enregistrés dans la même transaction. */
++    public String traiter(GroupesCreesMessage message) {
++        if (evenements.existsById(message.eventId())) {
++            return "doublon ignore";
++        }
++        evenements.save(new EvenementTraite(message.eventId(), message.eventType(), LocalDateTime.now()));
++        return enregistrer(message.payload().groupingRequestId(), message.payload().versDto())
++                ? "groupes enregistres" : "groupes deja recus par HTTP";
++    }
++}
+diff -ruN --strip-trailing-cr ../cource-service/MicroserviceCours/src/main/resources/application.properties course/src/main/resources/application.properties
+--- ../cource-service/MicroserviceCours/src/main/resources/application.properties	2026-12-30 18:55:12.662659900 +0100
++++ course/src/main/resources/application.properties	2026-12-31 00:23:01.417076900 +0100
+@@ -17,7 +17,7 @@
+ eureka.instance.instance-id=${spring.application.name}:${server.port}
+ 
+ # mettre true quand Profiling et ML sont lances
+-app.clustering.enabled=false
++app.clustering.enabled=${APP_CLUSTERING_ENABLED:false}
+ 
+ # --- RabbitMQ ---
+ spring.rabbitmq.host=localhost
+@@ -30,3 +30,11 @@
+ # --- OpenFeign : ne pas attendre trop longtemps un service arrete ---
+ spring.cloud.openfeign.client.config.default.connect-timeout=2000
+ spring.cloud.openfeign.client.config.default.read-timeout=10000
++
++# --- groups.created : ACK apres succes, 3 essais (1 + 2), puis DLQ ---
++spring.rabbitmq.listener.simple.prefetch=10
++spring.rabbitmq.listener.simple.default-requeue-rejected=false
++spring.rabbitmq.listener.simple.retry.enabled=true
++spring.rabbitmq.listener.simple.retry.max-retries=2
++spring.rabbitmq.listener.simple.retry.initial-interval=1s
++spring.rabbitmq.listener.simple.retry.multiplier=2

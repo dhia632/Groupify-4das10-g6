@@ -21,6 +21,8 @@ public class StudentProfile {
     @Column(unique = true, nullable = false)
     private String studentId;
 
+    private Long classId;          // classe/cours de l'étudiant (optionnel)
+
     private double gpa;
 
     @Enumerated(EnumType.STRING)

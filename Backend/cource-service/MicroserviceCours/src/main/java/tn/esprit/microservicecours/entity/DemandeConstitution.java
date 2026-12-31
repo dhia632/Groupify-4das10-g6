@@ -14,6 +14,7 @@ public class DemandeConstitution {
 
     private LocalDateTime dateDemande;
     private Integer nombreGroupes;
+    private Integer idEnseignant;   // demandé par ML Clustering
 
     @Column(columnDefinition = "TEXT")
     private String poidsCriteres;   // JSON stocke en texte

@@ -1,0 +1,74 @@
+COMMANDES GIT - SALMA (ML Clustering Service)
+=============================================
+Collez les lignes UNE PAR UNE dans la fenetre noire (menu Demarrer, cmd).
+
+
+ETAPE 1 : telecharger le projet a jour et creer ma branche
+
+cd %USERPROFILE%
+git clone https://github.com/dhia632/Groupify-4das10-g6.git Groupify-ML
+cd Groupify-ML
+git switch -c feature/ml-clustering-classes
+
+
+ETAPE 2 : copier mon nouveau code ML (seulement mon dossier)
+
+robocopy "%USERPROFILE%\Groupify-4das10-g6\Backend\clustering-service" "Backend\clustering-service" /E /XD __pycache__ .pytest_cache /XF .env
+
+
+ETAPE 3 : verifier (des lignes rouges = normal)
+
+git status
+
+Tous les fichiers doivent commencer par Backend/clustering-service.
+Si vous voyez un autre dossier, arretez-vous.
+
+
+ETAPE 4 : enregistrer (add = choisir, commit = enregistrer)
+Les messages "warning: LF will be replaced by CRLF" sont normaux.
+
+cd Backend\clustering-service
+
+git add app/models app/schemas app/config.py .env.example
+git commit -m "ML : liste d'etudiants par demande et configuration"
+
+git add app/messaging app/clients
+git commit -m "ML : evenement groups.created et lecture des profils par ID"
+
+git add .
+git commit -m "ML : route POST /api/clustering, regroupement par classe et tests"
+
+git status
+
+Resultat attendu : "nothing to commit, working tree clean".
+
+
+ETAPE 5 : envoyer sur GitHub
+
+git push -u origin feature/ml-clustering-classes
+
+
+ETAPE 6 : sur la page GitHub
+
+"Compare & pull request", puis "Create pull request".
+
+
+CE QUE J'AI AJOUTE (a coller dans la pull request)
+- POST /api/clustering : cree les groupes d'une classe a partir des IDs envoyes par Course.
+- ML lit chez Profiling seulement les profils de ces IDs (HTTPX).
+- ID inconnu : erreur 404, aucun groupe cree. Liste vide : erreur 400.
+- Evenement RabbitMQ groups.created (ML vers Course), garde en base si RabbitMQ est arrete.
+- /health montre le vrai etat de RabbitMQ.
+- 72 tests pytest. Les anciennes routes marchent comme avant.
+
+
+AVANT DE COMMENCER
+- Ne faites PAS les commits dans l'ancien dossier Groupify-4das10-g6 : des fichiers de
+  l'equipe y sont deja choisis (git add) et partiraient avec votre travail.
+- Ne supprimez pas l'ancien dossier : il contient la demo.
+- La branche feature/ml-clustering-v2 est deja fusionnee dans main : on en cree une nouvelle.
+- groups.created est desactive par defaut. Pour l'activer, il faut dans la configuration de ML :
+  RABBITMQ_EXCHANGE=platform.events et RABBITMQ_ROUTING_KEY_CREATED=groups.created
+- Le flux complet a aussi besoin des changements de Course :
+  envoyez a l'equipe Backend\docker\demo\CHANGEMENTS.md et course.patch.
+- Utilisez votre propre compte GitHub.

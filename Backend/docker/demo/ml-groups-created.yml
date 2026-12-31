@@ -1,0 +1,6 @@
+# Active l'evenement groups.created (ML -> Course). Sans ce fichier, il est desactive.
+services:
+  clustering-service:
+    environment:
+      RABBITMQ_EXCHANGE: platform.events
+      RABBITMQ_ROUTING_KEY_CREATED: groups.created

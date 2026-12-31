@@ -410,12 +410,13 @@ Base : `http://gateway:8080/api/gamification` · format JSON · pagination `?pag
 flowchart LR
     FE[Frontend Angular] -->|REST via Gateway| GW[API Gateway]
     GW --> GAM[Gamification Service]
-    PROF[Profiling Service] -- profile.completed --> MQ[(RabbitMQ<br/>platform.events)]
+    PROF[Profiling Service] -- profils.crees --> MQ[(RabbitMQ)]
     GRP[Course / Group Service] -- groupes.publies<br/>contribution.recorded<br/>deliverable.submitted --> MQ
     MQ --> GAM
     GAM -- badge.awarded<br/>level.up<br/>team.points.updated --> MQ
     MQ --> ANA[Analytics Service]
     GAM -. OpenFeign : GET /api/groups/{id} .-> GRP
+    GAM -. OpenFeign : GET /api/profiles/{studentId} .-> PROF
     ANA -. OpenFeign : GET /courses/{id}/engagement .-> GAM
     GAM --- DB[(MySQL<br/>gamification_db)]
 ```
@@ -441,6 +442,15 @@ flowchart LR
 | Contribution, livrable rendu | `platform.events` → `gamification.queue` | `EventConsumer` | Points et badges ; si l'équipe est inconnue, elle est demandée avec OpenFeign |
 
 Les formats sont vérifiés par `CourseGroupCommunicationTest`.
+
+**Intégration avec Profiling :**
+
+| Message | Où il arrive | Classe | Traitement |
+|---|---|---|---|
+| « Nouveau profil créé : 101 » (texte) | exchange fanout `profils.crees` → `gamification.profils.queue` | `ProfilingConsumer` | Vérifie le profil (OpenFeign), +20 pts, badge `PROFILE_DONE` |
+
+ML Clustering reçoit le même message dans sa propre queue (`profileQueue`).
+Profiling n'envoie qu'un message à la **création** du profil : c'est ce moment qui donne les points.
 
 **Événements publiés :**
 
@@ -491,6 +501,7 @@ sequenceDiagram
 |---|---|---|---|
 | Gamification → Course / Group | `GET /api/groups/{groupId}` | `groupId, courseId, name, memberIds[]` | Réconciliation : un événement arrive pour une équipe inconnue localement (ex. `groups.published` perdu ou arrivé dans le désordre) |
 | Gamification → Course / Group | `GET /api/projects/{id}`, `GET /api/groups/{id}/members` | module du projet, membres du groupe | Création de l'équipe |
+| Gamification → Profiling | `GET /api/profiles/{studentId}` | `studentId, status, completionRate` | Vérifier que le profil existe avant de donner des points |
 | Analytics → Gamification | `GET /api/gamification/courses/{courseId}/engagement` | points moyens par équipe, badges distribués, taux d'étudiants actifs | Construction des indicateurs administratifs |
 | Frontend → Gamification (via Gateway) | tous les endpoints du §6 | DTO JSON | Affichage des écrans |
 

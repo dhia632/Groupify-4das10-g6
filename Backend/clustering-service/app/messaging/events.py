@@ -1,9 +1,41 @@
 """Construction des enveloppes d'événements publiés après validation."""
 from datetime import datetime, timezone
-from typing import Any, Dict, Sequence
+from typing import Any, Dict, Optional, Sequence
 import uuid
 
 from app.models import DemandeGroupement, GroupeCree
+from app.services.clustering_service import GroupeResume
+
+
+def build_groups_created_event(
+    event_type: str,
+    demande: DemandeGroupement,
+    groupes: Sequence[GroupeResume],
+    demande_course_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Événement `groups.created`, dans l'enveloppe commune de l'exchange `platform.events`.
+
+    `groupingRequestId` est vide si la demande ne vient pas de Course : Course l'ignore alors.
+    """
+    return {
+        "eventId": str(uuid.uuid4()),
+        "eventType": event_type,
+        "occurredAt": datetime.now(timezone.utc).isoformat(),
+        "payload": {
+            "groupingRequestId": demande_course_id,
+            "clusteringRequestId": demande.id,
+            "courseId": demande.id_cours,
+            "groups": [
+                {
+                    "defaultName": g.nom,
+                    "memberIds": g.etudiant_ids,
+                    "gpaStdDev": g.ecart_type_gpa,
+                    "diversityIndex": g.indice_diversite,
+                }
+                for g in groupes
+            ],
+        },
+    }
 
 
 def build_groups_validated_event(

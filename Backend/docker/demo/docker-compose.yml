@@ -1,0 +1,88 @@
+# Démo : ajoute Course, Gamification, Keycloak et le Profiling avec classes au réseau de Salma.
+# Les conteneurs existants (eureka, awd-rabbitmq, clustering-service, new-gateway-test) ne sont pas gérés ici.
+# Les mots de passe sont dans .env (ignoré par Git).
+name: groupify-demo
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: demo-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: coursegroup          # gamification_db est créée par Gamification
+    volumes: [mysql-data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 3s
+      retries: 60
+
+  keycloak:
+    image: groupify-demo/keycloak:1
+    container_name: demo-keycloak
+    command: start-dev --import-realm --http-port=8180
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx512m"
+    ports: ["127.0.0.1:8180:8180"]
+
+  course:
+    image: groupify-demo/course:1
+    container_name: course-group-service
+    environment:
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka:8761/eureka
+      SPRING_DATASOURCE_URL: jdbc:mysql://demo-mysql:3306/coursegroup?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_RABBITMQ_HOST: awd-rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://localhost:8180/realms/groupify
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://demo-keycloak:8180/realms/groupify/protocol/openid-connect/certs
+      GATEWAY_PUBLIC_URL: http://localhost:8085
+      APP_CLUSTERING_ENABLED: "true"
+      JAVA_TOOL_OPTIONS: "-Xmx320m"
+    depends_on: {mysql: {condition: service_healthy}}
+    restart: on-failure
+
+  gamification:
+    image: groupify-demo/gamification:1
+    container_name: gamification-service
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_CLOUD_CONFIG_ENABLED: "false"
+      EUREKA_URL: http://eureka:8761/eureka
+      MYSQL_HOST: demo-mysql
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      RABBITMQ_HOST: awd-rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      KEYCLOAK_URL: http://demo-keycloak:8180
+      KEYCLOAK_PUBLIC_URL: http://localhost:8180
+      JAVA_TOOL_OPTIONS: "-Xmx320m"
+    depends_on: {mysql: {condition: service_healthy}}
+    restart: on-failure
+
+  profiling:
+    image: groupify-demo/profiling:1
+    container_name: profiling-classes
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka:8761/eureka
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      SPRING_RABBITMQ_HOST: awd-rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      GATEWAY_PUBLIC_URL: http://localhost:8085
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    ports: ["127.0.0.1:8082:8082"]
+
+networks:
+  default:
+    name: jobboard_default
+    external: true
+
+volumes:
+  mysql-data:

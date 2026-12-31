@@ -6,7 +6,8 @@ from sqlalchemy import text
 
 from app import config
 from app.clients.eureka_registration import is_registered
-from app.database import engine
+from app.database import SessionLocal, engine
+from app.messaging.outbox import compter_en_attente
 from app.messaging.rabbitmq_manager import rabbitmq_manager
 from app.services.clustering_service import MODEL_VERSION
 
@@ -25,9 +26,12 @@ router = APIRouter(tags=["Observabilité"])
 )
 def health(response: Response):
     db_status = "UP"
+    evenements_en_attente = None
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+        with SessionLocal() as db:
+            evenements_en_attente = compter_en_attente(db)
     except Exception as exc:
         db_status = "DOWN"
         logger.error("Health check PostgreSQL DOWN : %s", exc)
@@ -43,7 +47,7 @@ def health(response: Response):
         "service": config.EUREKA_APP_NAME,
         "checks": {
             "postgresql": {"status": db_status},
-            "rabbitmq": {"status": rabbitmq_status},
+            "rabbitmq": {"status": rabbitmq_status, "evenementsEnAttente": evenements_en_attente},
             "eureka": {"registered": is_registered()},
         },
     }

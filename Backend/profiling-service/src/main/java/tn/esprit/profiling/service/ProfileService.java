@@ -28,6 +28,7 @@ public class ProfileService {
         }
         StudentProfile profile = new StudentProfile();
         profile.setStudentId(request.studentId());
+        profile.setClassId(request.classId());
         profile.setGpa(request.gpa());
         profile.setStatus(ProfileStatus.IN_PROGRESS);
         profile.setCompletionRate(25);          // le GPA est renseigné : 1 élément sur 4
@@ -46,6 +47,19 @@ public class ProfileService {
 
     public Page<ProfileResponse> findAll(Pageable pageable) {
         return repository.findAll(pageable).map(ProfileResponse::from);
+    }
+
+    public Page<ProfileResponse> findByClassId(Long classId, Pageable pageable) {
+        return repository.findByClassId(classId, pageable).map(ProfileResponse::from);
+    }
+
+    /** Change la classe sans recréer le profil. */
+    public ProfileResponse updateClass(String studentId, Long classId) {
+        StudentProfile profile = repository.findByStudentId(studentId)
+                .orElseThrow(() -> new ProfileNotFoundException(studentId));
+        profile.setClassId(classId);
+        profile.setUpdatedAt(LocalDateTime.now());
+        return ProfileResponse.from(repository.save(profile));
     }
 
     public void delete(String studentId) {

@@ -6,13 +6,11 @@ import tn.esprit.microservicecours.repository.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
-import tn.esprit.microservicecours.client.*;
-import tn.esprit.microservicecours.dto.*;
+import tn.esprit.microservicecours.service.ConstitutionService;
 import tn.esprit.microservicecours.service.ProjetService;
 @RestController
 @RequestMapping("/api/projects")
@@ -22,11 +20,7 @@ public class ProjetController {
 
     private final ProjetService service;
     private final DemandeConstitutionRepository demandes;
-    private final VersionGroupesRepository versions;
-    private final GroupeRepository groupes;
-    private final AffectationRepository affectations;
-    private final ProfilingClient profilingClient;
-    private final MlClient mlClient;
+    private final ConstitutionService constitution;
 
     @Value("${app.clustering.enabled:false}")
     private boolean clusteringEnabled;
@@ -62,32 +56,14 @@ public class ProjetController {
     // Lancer une constitution : {"nombreGroupes":4,"poidsCriteres":"{\"gpa\":0.5}"}
     @PostMapping("/{id}/grouping-requests")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Transactional
     public DemandeConstitution requestGrouping(@PathVariable Long id, @Valid @RequestBody DemandeConstitution demande) {
         Projet projet = service.get(id);
         demande.setId(null);
         demande.setProjet(projet);
         demande.setDateDemande(LocalDateTime.now());
         demande.setStatut("EN_ATTENTE");
-        demandes.save(demande);
-
-        if (!clusteringEnabled) return demande;   // services des collègues pas encore prêts
-
-        List<ProfilDto> profils = profilingClient.findByClasse(projet.getClasse().getId());
-        ClusteringResponse res = mlClient.cluster(new ClusteringRequest(demande.getNombreGroupes(),
-                projet.getTailleMin(), projet.getTailleMax(), demande.getPoidsCriteres(), profils));
-
-        VersionGroupes v = versions.save(
-                new VersionGroupes(null, 1, LocalDateTime.now(), "ALGORITHME", false, demande));
-        for (GroupeProposeDto g : res.groupes()) {
-            Groupe groupe = groupes.save(
-                    new Groupe(null, g.nom(), "PROPOSE", g.ecartTypeGpa(), g.indiceDiversite(), v));
-            for (Long etudiantId : g.etudiantIds()) {
-                affectations.save(new Affectation(null, etudiantId, "ALGORITHME", LocalDateTime.now(), groupe));
-            }
-        }
-        demande.setStatut("PROPOSEE");
-        return demandes.save(demande);
+        if (!clusteringEnabled) return demandes.save(demande);   // services des collègues pas encore prêts
+        return constitution.lancer(demande);
     }
 
     @GetMapping("/{id}/grouping-requests")

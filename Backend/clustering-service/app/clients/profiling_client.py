@@ -12,7 +12,8 @@ Garanties :
 """
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote
 
 import httpx
 from pydantic import ValidationError
@@ -175,6 +176,31 @@ def recuperer_profil(student_id: str) -> ProfileResponseDTO:
             config.PROFILING_SERVICE_NAME,
             f"Le profil reçu ne respecte pas le contrat ProfileResponse : {exc.errors()}",
         ) from exc
+
+
+def recuperer_profils_par_ids(student_ids: Sequence[str]) -> List[ProfileResponseDTO]:
+    """Lit uniquement les profils demandés. Un seul identifiant inconnu -> 404 qui les cite tous."""
+    profils: List[ProfileResponseDTO] = []
+    inconnus: List[str] = []
+    for student_id in student_ids:
+        try:
+            profil = recuperer_profil(quote(student_id, safe=""))
+        except RessourceIntrouvable:
+            inconnus.append(student_id)
+            continue
+        if profil.student_id != student_id:
+            raise ReponseInvalide(
+                config.PROFILING_SERVICE_NAME,
+                f"Profil reçu '{profil.student_id}' au lieu de '{student_id}'.",
+            )
+        profils.append(profil)
+
+    if inconnus:
+        raise RessourceIntrouvable(
+            config.PROFILING_SERVICE_NAME,
+            f"Étudiant(s) inconnu(s) de Profiling : {', '.join(inconnus)}. Aucun groupe créé.",
+        )
+    return profils
 
 
 def recuperer_tous_les_profils(page_size: Optional[int] = None) -> List[ProfileResponseDTO]:

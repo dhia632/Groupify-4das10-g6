@@ -1,14 +1,19 @@
 """Couche Service : règles métier du ML Clustering Engine."""
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.clients.profiling_client import recuperer_tous_les_profils
+from app import config
+from app.clients.profiling_client import recuperer_profils_par_ids, recuperer_tous_les_profils
 from app.exceptions import ConflitMetier, RequeteInvalide, RessourceNonTrouvee
+from app.messaging import outbox
+from app.messaging.events import build_groups_created_event
+from app.messaging.rabbitmq_manager import rabbitmq_manager
 from app.models import (
     ClusterProfil,
     CritereGroupement,
     DemandeGroupement,
+    EtudiantDemande,
     EtudiantGroupe,
     GroupeCree,
     HistoriqueModification,
@@ -16,13 +21,17 @@ from app.models import (
 )
 from app.models.entities import utcnow_naive
 from app.repositories.demande_repository import DemandeRepository
-from app.schemas.demande import DemandeCreate, DemandeUpdate
+from app.schemas.demande import CritereCreate, DemandeCreate, DemandeUpdate
 from app.schemas.groupe import DeplacerIn
 from app.schemas.profile import ProfileResponseDTO
+from app.schemas.regroupement import GroupeProposeOut, RegroupementIn, RegroupementOut
 from app.services.clustering_service import (
     CritereConfig,
+    GroupeResume,
     calculer_metriques_partition,
+    choisir_nombre_groupes,
     executer_clustering,
+    resumer_groupes,
 )
 
 
@@ -57,7 +66,51 @@ class DemandeService:
                     type_critere=critere.type_critere,
                 )
             )
+        for id_etudiant in data.etudiant_ids or []:
+            demande.etudiants_demandes.append(EtudiantDemande(id_etudiant=id_etudiant))
         return self.repo.add(demande)
+
+    def regrouper(self, data: RegroupementIn) -> RegroupementOut:
+        """Crée et exécute une demande limitée aux étudiants envoyés par Course."""
+        nombre_groupes = choisir_nombre_groupes(
+            len(data.etudiant_ids), data.nombre_groupes, data.taille_min, data.taille_max
+        )
+        # Profils lus avant toute écriture : un étudiant inconnu ne laisse aucune trace en base.
+        profils = recuperer_profils_par_ids(data.etudiant_ids)
+        # Un poids à 0 signifie « critère non utilisé ».
+        criteres = [
+            CritereCreate(nom_critere=nom, poids=poids)
+            for nom, poids in (data.poids_criteres or {}).items()
+            if poids > 0
+        ]
+        demande = self.creer_demande(
+            DemandeCreate(
+                id_cours=data.id_cours,
+                id_enseignant=data.id_enseignant,
+                nombre_groupes=nombre_groupes,
+                graine_aleatoire=data.graine_aleatoire,
+                criteres=criteres,
+                etudiant_ids=data.etudiant_ids,
+            )
+        )
+        demande_id = demande.id
+        try:
+            _, groupes = self._executer_et_enregistrer(demande_id, profils, data.demande_id)
+        except Exception:
+            self.repo.delete(self._get_demande_or_raise(demande_id))
+            raise
+        return RegroupementOut(
+            id_demande_ml=demande_id,
+            groupes=[
+                GroupeProposeOut(
+                    nom=g.nom,
+                    ecart_type_gpa=g.ecart_type_gpa,
+                    indice_diversite=g.indice_diversite,
+                    etudiant_ids=g.etudiant_ids,
+                )
+                for g in groupes
+            ],
+        )
 
     def lister_demandes(self, id_cours: Optional[int] = None) -> List[DemandeGroupement]:
         return self.repo.list_all(id_cours=id_cours)
@@ -99,12 +152,13 @@ class DemandeService:
         return demande
 
     def executer_demande(self, demande_id: int) -> DemandeGroupement:
-        """Récupère tous les vrais profils depuis PROFILING-SERVICE et exécute K-Means."""
+        """Lit les profils (ceux de la demande, sinon tous) chez PROFILING-SERVICE et exécute K-Means."""
         demande = self._get_demande_or_raise(demande_id)
         if demande.etat in ("VALIDE", "PUBLIE"):
             raise ConflitMetier("Demande déjà validée : calcul impossible")
 
-        profils = recuperer_tous_les_profils()
+        ids = demande.etudiant_ids
+        profils = recuperer_profils_par_ids(ids) if ids else recuperer_tous_les_profils()
         return self.executer_avec_profils(demande_id, profils)
 
     def executer_avec_profils(
@@ -113,6 +167,16 @@ class DemandeService:
         profils: Sequence[ProfileResponseDTO],
     ) -> DemandeGroupement:
         """Exécute le vrai moteur K-Means sur une liste de vrais ProfileResponse et persiste le résultat."""
+        demande, _ = self._executer_et_enregistrer(demande_id, profils)
+        return demande
+
+    def _executer_et_enregistrer(
+        self,
+        demande_id: int,
+        profils: Sequence[ProfileResponseDTO],
+        demande_course_id: Optional[int] = None,
+    ) -> Tuple[DemandeGroupement, List[GroupeResume]]:
+        """Calcule, puis enregistre les groupes et leur événement dans la même transaction."""
         demande = self._get_demande_or_raise(demande_id)
         if demande.etat in ("VALIDE", "PUBLIE"):
             raise ConflitMetier("Demande déjà validée : calcul impossible")
@@ -133,6 +197,8 @@ class DemandeService:
             graine_aleatoire=demande.graine_aleatoire if demande.graine_aleatoire is not None else 42,
             criteres=criteres or None,
         )
+
+        groupes_resumes = resumer_groupes(resultat)
 
         debut = utcnow_naive()
         try:
@@ -192,9 +258,18 @@ class DemandeService:
             demande.date_debut = debut
             demande.date_fin = utcnow_naive()
 
+            publier = rabbitmq_manager.can_publish_created()
+            if publier:
+                cle = config.RABBITMQ_ROUTING_KEY_CREATED
+                outbox.ajouter_evenement(
+                    self.db, cle, build_groups_created_event(cle, demande, groupes_resumes, demande_course_id)
+                )
+
             self.db.commit()
             self.db.refresh(demande)
-            return demande
+            if publier:
+                outbox.reveiller()  # l'envoi se fait en arrière-plan
+            return demande, groupes_resumes
         except Exception:
             self.db.rollback()
             raise

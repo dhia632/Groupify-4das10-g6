@@ -7,4 +7,6 @@ from app.models.entities import (
     QualiteGroupement,
     HistoriqueModification,
     EvenementTraite,
+    EtudiantDemande,
+    EvenementAPublier,
 )
